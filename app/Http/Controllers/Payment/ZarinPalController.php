@@ -301,7 +301,7 @@ class ZarinPalController extends Controller
                 $error_code = $result['data']['code'] ?? 0;
                 
                 // Update transaction status to failed
-                // $transaction->update(['status' => 'failed']);
+                $transaction->update(['status' => 'failed']);
                 
                 $error_messages = [
                     -9 => 'خطای اعتبارسنجی',
@@ -333,7 +333,7 @@ class ZarinPalController extends Controller
                     'error_message' => $error_message,
                 ]);
                 // Update transaction status to failed
-                // $transaction->update(['status' => 'failed']);
+                $transaction->update(['status' => 'failed']);
                 return redirect($cancel_url)->with('error', $error_message);
 
             }
@@ -354,6 +354,10 @@ class ZarinPalController extends Controller
         ]);
         return redirect($cancel_url)->with('error', $error_message);
     }
+        // Verified payment but unknown checkout type: return a response, not
+        // null - a controller returning null is a 500 on a paid order.
+        Log::channel('payment')->error('ZarinPal verified payment outside a membership/extend checkout', ['authority' => $authority, 'payment_for' => Session::get('paymentFor')]);
+        return redirect()->route('front.pricing')->with('error', 'پرداخت تأیید شد اما نوع خرید مشخص نیست. با پشتیبانی تماس بگیرید.');
     }
 
     public function cancelPayment()

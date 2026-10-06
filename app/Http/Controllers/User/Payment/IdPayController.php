@@ -32,21 +32,43 @@ class IdPayController extends Controller
         // nothing to work with on the CLI, where Laravel builds the route
         // table by instantiating every controller (`artisan route:list`), so
         // this eager lookup used to abort the whole command. Bail out instead
-        // of fataling; on a real request the owner is present and the rest of
-        // the constructor runs exactly as before.
+        // of fataling; on a real request the owner is present and the gateway
+        // config loads below.
         try {
             $gatewayOwner = getUser();
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             // getUser() resolves the owner from the request URL and throws when
             // the first path segment is not a profile. Gateway callbacks such as
-            // /zarinpal/notify are reached outside any profile URL, so treat
-            // that as "no owner" rather than rendering a 404.
+            // /idpay/notify are reached outside any profile URL, so treat that as
+            // "no owner" rather than rendering a 404. The callback re-reads the
+            // gateway row off its transaction instead (loadGatewayConfig there).
             $gatewayOwner = null;
         }
 
         if (empty($gatewayOwner)) {
             return;
         }
+
+        $this->loadGatewayConfig(
+            UserPaymentGateway::whereKeyword('idpay')
+                ->where('user_id', $gatewayOwner->id)
+                ->first()
+        );
+    }
+
+    /**
+     * Map a user_payment_gateways row onto this controller's credentials.
+     * Called from the constructor for the vendor's own pages, and from the
+     * payment callback - which reaches a top-level /idpay/notify URL with no
+     * profile in it - with the row read back off the transaction.
+     */
+    private function loadGatewayConfig($data): void
+    {
+        $paydata = $data->convertAutoData();
+        $this->api_key = $paydata['api_key'] ?? '';
+        $this->sandbox_mode = $paydata['sandbox_status'] ?? 1;
+        $this->description = $paydata['text'] ?? 'پرداخت اشتراک';
+        $this->callback_url = $paydata['callback_url'] ?? route('customer.appointment.idpay.notify');
     }
 
     public function paymentProcess($request, $_amount, $_title, $_success_url, $_cancel_url)
@@ -161,7 +183,7 @@ class IdPayController extends Controller
         try {
             $transaction = DB::transaction(function () use ($payment_id) {
                 $t = Transaction::where('transaction_id', $payment_id)
-                    ->whereHas('gateway', function($q) { $q->where('keyword', 'idpay'); })
+                    ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('idpay')->pluck('id'))
                     ->lockForUpdate()
                     ->first();
                 if (!$t) {
@@ -183,6 +205,11 @@ class IdPayController extends Controller
             return redirect($cancel_url)->with('warning', 'این تراکنش قبلاً پردازش شده است.');
         }
 
+        // The provider called back outside any profile URL, so the constructor
+        // could not resolve the vendor. Load the credentials from the row that
+        // created this transaction, or the verify call goes out keyless.
+        $this->loadGatewayConfig(UserPaymentGateway::find($transaction->gateway_id));
+
         if ($status == '10') {
             try {
                 $response = Http::timeout(30)->withHeaders([
@@ -191,7 +218,7 @@ class IdPayController extends Controller
                     'X-SANDBOX' => $this->sandbox_mode == 1 ? '1' : '0',
                 ])->post('https://api.idpay.ir/v1.1/payment/verify', [
                     'id' => $payment_id,
-                    'order_id' => $session_order_id,
+                    'order_id' => $transaction->order_id ?: $session_order_id,
                 ]);
 
                 $result = $response->json();

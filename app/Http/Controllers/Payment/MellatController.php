@@ -71,11 +71,11 @@ class MellatController extends Controller
 
         // P1-3: Min amount check for Bank Mellat (10,000 Rial typical)
         if ($amountInRial < 10000) {
-            return redirect($cancel_url)->with('error', 'مبلغ کمتر ازminimum مجاز درگاه است.');
+            return redirect($cancel_url)->with('error', 'مبلغ کمتر از حداقل مجاز درگاه است.');
         }
 
         // Generate unique order ID for idempotency (must be numeric for Mellat)
-        $orderId = (int) str_replace('-', '', Str::uuid()) % 10000000000; // 10-digit numeric
+        $orderId = random_int(1000000000, 9999999999); // 10-digit numeric; (int)-casting a hex UUID collapsed to 0 for most UUIDs
 
         // Store request data in session for later use
         Session::put('request', $request->all());
@@ -423,6 +423,10 @@ class MellatController extends Controller
             ]);
             return redirect($cancel_url)->with('error', $error_message);
         }
+        // Verified payment but unknown checkout type: return a response, not
+        // null - a controller returning null is a 500 on a paid order.
+        Log::channel('payment')->error('Mellat verified payment outside a membership/extend checkout', ['refId' => $refId, 'payment_for' => Session::get('paymentFor')]);
+        return redirect()->route('front.pricing')->with('error', 'پرداخت تأیید شد اما نوع خرید مشخص نیست. با پشتیبانی تماس بگیرید.');
     }
 
     public function cancelPayment()

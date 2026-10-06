@@ -159,13 +159,22 @@ $lines .= traceRec($hoursAgo(3)->toDateTimeString(), 'ERROR', 'IDPay refund erro
 
 file_put_contents($todayName, $lines);
 
-// previous days, for the window assertions
-file_put_contents($fixtureDir . '/payment-' . $hoursAgo(30)->format('Y-m-d') . '.log',
-    rec($hoursAgo(30)->toDateTimeString(), 'ERROR', 'ZarinPal callback: transaction not found', ['authority' => 'Y1'])
-    . rec($hoursAgo(30)->toDateTimeString(), 'INFO', 'Mellat payment initiation (admin)', ['refId' => 'X']));
+// previous days, for the window assertions. The two files must land on
+// distinct calendar dates: late-night runs make now-30h and now-50h share
+// one date, and the second write would clobber the first (P6/P7 then read
+// one record short). Anchor the 50h record a full day earlier when they do.
+$d30 = $hoursAgo(30);
+$d50 = $hoursAgo(50);
+if ($d50->format('Y-m-d') === $d30->format('Y-m-d')) {
+    $d50 = $d30->copy()->subDay();
+}
 
-file_put_contents($fixtureDir . '/payment-' . $hoursAgo(50)->format('Y-m-d') . '.log',
-    rec($hoursAgo(50)->toDateTimeString(), 'ERROR', 'Zibal verify error (vendor)'));
+file_put_contents($fixtureDir . '/payment-' . $d30->format('Y-m-d') . '.log',
+    rec($d30->toDateTimeString(), 'ERROR', 'ZarinPal callback: transaction not found', ['authority' => 'Y1'])
+    . rec($d30->toDateTimeString(), 'INFO', 'Mellat payment initiation (admin)', ['refId' => 'X']));
+
+file_put_contents($fixtureDir . '/payment-' . $d50->format('Y-m-d') . '.log',
+    rec($d50->toDateTimeString(), 'ERROR', 'Zibal verify error (vendor)'));
 
 file_put_contents($enamadTodayName,
     rec($hoursAgo(2)->toDateTimeString(), 'ERROR', 'Scheduled Enamad verification failed', ['status_code' => 500, 'error' => 'boom'])

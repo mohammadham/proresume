@@ -205,6 +205,60 @@ $missingControllers === []
     ? ok('every controller the bundle routes reference ships with the bundle (' . count($controllerRefs) . ' refs)')
     : bad('controllers the bundle routes reference but does not ship: ' . implode(', ', array_keys($missingControllers)));
 
+// Class imports: any App\ class a bundled file imports must ship inside the
+// bundle. The replace wipes app/ wholesale, so a trait the bundle's own
+// controllers use but do not copy (Payment\\Concerns\\GrantsPurchase was
+// exactly this) fatals every one of those flows the moment an update lands.
+// Classes resolve the way Composer does for this app - not only PSR-4:
+// legacy classes like App\User live in app/Models/User.php via classmap -
+// so both trees are scanned for what they actually DECLARE, and only a class
+// the app declares but the bundle dropped is a gap (a dead import neither
+// declares predates this check and is harmless: PHP never autoloads a `use`).
+$declared = function (string $dir): array {
+    $out = [];
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir));
+    foreach ($it as $file) {
+        if ($file->isDir() || substr($file->getFilename(), -4) !== '.php') {
+            continue;
+        }
+        $src = (string) file_get_contents($file->getPathname());
+        if (!preg_match('/^namespace\s+([A-Za-z0-9_\\\\]+);/m', $src, $ns)) {
+            continue;
+        }
+        if (preg_match_all('/^(?:abstract\s+|final\s+)?(?:class|trait|interface)\s+([A-Za-z0-9_]+)/m', $src, $m)) {
+            foreach ($m[1] as $name) {
+                $out[$ns[1] . '\\' . $name] = true;
+            }
+        }
+    }
+    return $out;
+};
+$importRefs = [];
+$appRoot = $root . '/updater/app';
+$classIt = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($appRoot));
+foreach ($classIt as $file) {
+    if ($file->isDir() || substr($file->getFilename(), -4) !== '.php') {
+        continue;
+    }
+    $src = (string) file_get_contents($file->getPathname());
+    if (preg_match_all('/^use\s+(App\\\\[A-Za-z0-9_\\\\]+);/m', $src, $m)) {
+        foreach ($m[1] as $class) {
+            $importRefs[$class] = true;
+        }
+    }
+}
+$appDeclared = $declared($root . '/app');
+$bundleDeclared = $declared($appRoot);
+$missingClasses = [];
+foreach (array_keys($importRefs) as $class) {
+    if (isset($appDeclared[$class]) && !isset($bundleDeclared[$class])) {
+        $missingClasses[] = $class;
+    }
+}
+$missingClasses === []
+    ? ok('every App\\ class the bundle imports ships with the bundle (' . count($importRefs) . ' refs)')
+    : bad('classes the bundle imports but does not ship: ' . implode(', ', $missingClasses));
+
 // Views: @include / @includeIf / @extends, resolving dot notation to a path.
 // A package view (ns::name) resolves through vendor/, not this tree.
 $viewRoot = $root . '/updater/resources/views';

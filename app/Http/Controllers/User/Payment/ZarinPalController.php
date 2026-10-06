@@ -33,21 +33,43 @@ class ZarinPalController extends Controller
         // nothing to work with on the CLI, where Laravel builds the route
         // table by instantiating every controller (`artisan route:list`), so
         // this eager lookup used to abort the whole command. Bail out instead
-        // of fataling; on a real request the owner is present and the rest of
-        // the constructor runs exactly as before.
+        // of fataling; on a real request the owner is present and the gateway
+        // config loads below.
         try {
             $gatewayOwner = getUser();
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             // getUser() resolves the owner from the request URL and throws when
             // the first path segment is not a profile. Gateway callbacks such as
-            // /zarinpal/notify are reached outside any profile URL, so treat
-            // that as "no owner" rather than rendering a 404.
+            // /zarinpal/notify are reached outside any profile URL, so treat that as
+            // "no owner" rather than rendering a 404. The callback re-reads the
+            // gateway row off its transaction instead (loadGatewayConfig there).
             $gatewayOwner = null;
         }
 
         if (empty($gatewayOwner)) {
             return;
         }
+
+        $this->loadGatewayConfig(
+            UserPaymentGateway::whereKeyword('zarinpal')
+                ->where('user_id', $gatewayOwner->id)
+                ->first()
+        );
+    }
+
+    /**
+     * Map a user_payment_gateways row onto this controller's credentials.
+     * Called from the constructor for the vendor's own pages, and from the
+     * payment callback - which reaches a top-level /zarinpal/notify URL with no
+     * profile in it - with the row read back off the transaction.
+     */
+    private function loadGatewayConfig($data): void
+    {
+        $paydata = $data->convertAutoData();
+        $this->merchant_id = $paydata['merchant_id'] ?? '';
+        $this->sandbox_mode = $paydata['sandbox_status'] ?? 1;
+        $this->description = $paydata['text'] ?? 'پرداخت اشتراک';
+        $this->callback_url = $paydata['callback_url'] ?? route('customer.appointment.zarinpal.notify');
     }
 
     public function paymentProcess($request, $_amount, $_title, $_success_url, $_cancel_url)
@@ -154,7 +176,7 @@ class ZarinPalController extends Controller
         try {
             $transaction = DB::transaction(function () use ($authority) {
                 $t = Transaction::where('transaction_id', $authority)
-                    ->whereHas('gateway', function ($q) { $q->where('keyword', 'zarinpal'); })
+                    ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('zarinpal')->pluck('id'))
                     ->lockForUpdate()->first();
                 if (!$t) { throw new \DomainException('TRANSACTION_NOT_FOUND'); }
                 if ($t->status !== 'pending') { throw new \DomainException('ALREADY_PROCESSED:' . $t->status); }
@@ -170,6 +192,11 @@ class ZarinPalController extends Controller
             Log::channel('payment')->info('ZarinPal callback: duplicate (vendor)', ['authority' => $authority, 'state' => $msg]);
             return redirect($cancel_url)->with('warning', 'این تراکنش قبلاً پردازش شده است.');
         }
+
+        // The provider called back outside any profile URL, so the constructor
+        // could not resolve the vendor. Load the credentials from the row that
+        // created this transaction, or the verify call goes out keyless.
+        $this->loadGatewayConfig(UserPaymentGateway::find($transaction->gateway_id));
 
         // Check if payment was successful on ZarinPal side
         if ($status != 'OK') {
@@ -297,7 +324,7 @@ class ZarinPalController extends Controller
         // Update transaction status if authority exists
         if ($authority) {
             $transaction = Transaction::where('transaction_id', $authority)
-                ->whereHas('gateway', function($q) { $q->where('keyword', 'zarinpal'); })
+                ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('zarinpal')->pluck('id'))
                 ->first();
             if ($transaction) {
                 $transaction->update(['status' => 'cancelled']);

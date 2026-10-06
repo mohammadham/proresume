@@ -36,21 +36,50 @@ class MellatController extends Controller
         // nothing to work with on the CLI, where Laravel builds the route
         // table by instantiating every controller (`artisan route:list`), so
         // this eager lookup used to abort the whole command. Bail out instead
-        // of fataling; on a real request the owner is present and the rest of
-        // the constructor runs exactly as before.
+        // of fataling; on a real request the owner is present and the gateway
+        // config loads below.
         try {
             $gatewayOwner = getUser();
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             // getUser() resolves the owner from the request URL and throws when
             // the first path segment is not a profile. Gateway callbacks such as
-            // /zarinpal/notify are reached outside any profile URL, so treat
-            // that as "no owner" rather than rendering a 404.
+            // /mellat/notify are reached outside any profile URL, so treat that as
+            // "no owner" rather than rendering a 404. The callback re-reads the
+            // gateway row off its transaction instead (loadGatewayConfig there).
             $gatewayOwner = null;
         }
 
         if (empty($gatewayOwner)) {
             return;
         }
+
+        $this->loadGatewayConfig(
+            UserPaymentGateway::whereKeyword('mellat')
+                ->where('user_id', $gatewayOwner->id)
+                ->first()
+        );
+    }
+
+    /**
+     * Map a user_payment_gateways row onto this controller's credentials.
+     * Called from the constructor for the vendor's own pages, and from the
+     * payment callback - which reaches a top-level /mellat/notify URL with no
+     * profile in it - with the row read back off the transaction.
+     */
+    private function loadGatewayConfig($data): void
+    {
+        // Bank Mellat SADAD WSDL URL (same for sandbox and production)
+        $this->wsdl_url = 'https://bpm.shaparak.ir/pgwchannel/services/pgw?wsdl';
+        if (!$data) {
+            return;
+        }
+        $paydata = $data->convertAutoData();
+        $this->terminal_id = $paydata['terminal_id'] ?? '';
+        $this->username = $paydata['username'] ?? '';
+        $this->password = $paydata['password'] ?? '';
+        $this->description = $paydata['text'] ?? 'پرداخت اشتراک';
+        $this->sandbox_mode = $paydata['sandbox_status'] ?? 1;
+        $this->callback_url = $paydata['callback_url'] ?? route('customer.appointment.mellat.notify');
     }
 
     public function paymentProcess($request, $_amount, $_title, $_success_url, $_cancel_url)
@@ -79,11 +108,11 @@ class MellatController extends Controller
 
         // P1-3: Min amount (10,000 Rial)
         if ($amountInRial < 10000) {
-            return redirect($cancel_url)->with('error', 'مبلغ کمتر ازminimum مجاز درگاه است.');
+            return redirect($cancel_url)->with('error', 'مبلغ کمتر از حداقل مجاز درگاه است.');
         }
 
         // Generate unique order ID for idempotency (must be numeric for Mellat)
-        $orderId = (int) str_replace('-', '', Str::uuid()) % 10000000000; // 10-digit numeric
+        $orderId = random_int(1000000000, 9999999999); // 10-digit numeric; (int)-casting a hex UUID collapsed to 0 for most UUIDs
 
         Session::put('request', $requestData);
         Session::put('amount', $amountInRial);
@@ -203,7 +232,7 @@ class MellatController extends Controller
         try {
             $transaction = DB::transaction(function () use ($refId) {
                 $t = Transaction::where('transaction_id', $refId)
-                    ->whereHas('gateway', function ($q) { $q->where('keyword', 'mellat'); })
+                    ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('mellat')->pluck('id'))
                     ->lockForUpdate()->first();
                 if (!$t) { throw new \DomainException('TRANSACTION_NOT_FOUND'); }
                 if ($t->status !== 'pending') { throw new \DomainException('ALREADY_PROCESSED:' . $t->status); }
@@ -214,11 +243,16 @@ class MellatController extends Controller
             $msg = $e->getMessage();
             if ($msg === 'TRANSACTION_NOT_FOUND') {
                 Log::channel('payment')->warning('Mellat callback: transaction not found (vendor)', ['refId' => $refId]);
-                return redirect($cancel_url)->with('error', 'کد مرجع pagamento معتبر نیست');
+                return redirect($cancel_url)->with('error', 'کد مرجع پرداخت معتبر نیست');
             }
             Log::channel('payment')->info('Mellat callback: duplicate (vendor)', ['refId' => $refId, 'state' => $msg]);
             return redirect($cancel_url)->with('warning', 'این تراکنش قبلاً پردازش شده است.');
         }
+
+        // The provider called back outside any profile URL, so the constructor
+        // could not resolve the vendor. Load the credentials from the row that
+        // created this transaction, or the verify call goes out keyless.
+        $this->loadGatewayConfig(UserPaymentGateway::find($transaction->gateway_id));
 
         // Check if payment was successful on Mellat side
         if ($resCode != '0') {
@@ -227,7 +261,7 @@ class MellatController extends Controller
                 11 => 'ترمینال نامعتبر',
                 12 => 'نام کاربری یا رمز عبور نامعتبر',
                 13 => 'شماره سفارش نامعتبر',
-                14 => 'مبلغ نام considerados',
+                14 => 'مبلغ نامعتبر',
                 15 => 'تاریخ یا زمان نامعتبر',
                 16 => 'تراکنش یافت نشد',
                 17 => 'قبلاً تایید شده',
@@ -398,7 +432,7 @@ class MellatController extends Controller
         // Update transaction status if refId exists
         if ($refId) {
             $transaction = Transaction::where('transaction_id', $refId)
-                ->whereHas('gateway', function($q) { $q->where('keyword', 'mellat'); })
+                ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('mellat')->pluck('id'))
                 ->first();
             if ($transaction) {
                 $transaction->update(['status' => 'cancelled']);
@@ -445,7 +479,7 @@ class MellatController extends Controller
 
             // Get original transaction to get orderId and amount
             $transaction = Transaction::where('transaction_id', $refId)
-                ->whereHas('gateway', function ($q) { $q->where('keyword', 'mellat'); })
+                ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('mellat')->pluck('id'))
                 ->first();
 
             if (!$transaction) {
@@ -548,7 +582,7 @@ class MellatController extends Controller
 
             // Get original transaction to get orderId
             $transaction = Transaction::where('transaction_id', $refId)
-                ->whereHas('gateway', function ($q) { $q->where('keyword', 'mellat'); })
+                ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('mellat')->pluck('id'))
                 ->first();
 
             if (!$transaction) {
@@ -611,7 +645,7 @@ class MellatController extends Controller
 
             // Get original transaction to get orderId
             $transaction = Transaction::where('transaction_id', $refId)
-                ->whereHas('gateway', function ($q) { $q->where('keyword', 'mellat'); })
+                ->whereIn('gateway_id', UserPaymentGateway::whereKeyword('mellat')->pluck('id'))
                 ->first();
 
             if (!$transaction) {
