@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, routeUrl, getCookie } from '../api';
+import { api, routeUrl, getCookie, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 
@@ -88,7 +88,7 @@ export function Checkout() {
     const fd = new FormData();
     fd.append('coupon', code);
     fd.append('package_id', pkg.id);
-    fetch(api('/api/front/coupon'), { method: 'POST', body: fd, credentials: 'same-origin' })
+    fetch(api('/api/front/coupon'), { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() })
       .then((r) => r.json())
       .then((d) => {
         if (d.status === 'success') {

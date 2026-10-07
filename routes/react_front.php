@@ -55,6 +55,7 @@ if (env('REACT_FRONT') === '1') {
 
     // The migrated public routes now render the React app.
     Route::get('/', [SpaController::class, 'serve']);
+    Route::get('/templates', [SpaController::class, 'serve']);
     Route::get('/website-templates', [SpaController::class, 'serve']);
     Route::get('/cv-templates', [SpaController::class, 'serve']);
     Route::get('/vcards', [SpaController::class, 'serve']);

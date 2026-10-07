@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, routeUrl, absoluteUrl } from '../api';
+import { api, routeUrl, absoluteUrl, csrfHeader } from '../api';
 import { themeEnhance } from '../theme';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
@@ -22,7 +22,7 @@ export function Contact() {
     e.preventDefault();
     setSending(true);
     const fd = new FormData(e.target);
-    fetch(api('/api/front/contact-message'), { method: 'POST', body: fd, credentials: 'same-origin' })
+    fetch(api('/api/front/contact-message'), { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() })
       .then((r) => r.json())
       .then((d) => {
         setSending(false);

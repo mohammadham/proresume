@@ -37,39 +37,41 @@ function AppRoutes() {
   );
 }
 
-const base = window.__SITEBASE__ || '';
+const siteBase = window.__SITEBASE__ || '';
+// react-router's basename must be a path prefix (e.g. "/proresume"), not a full
+// URL with an origin — otherwise location pathname stripping fails and every
+// <Routes> match returns null, blanking the entire app.
+function pathPrefix(base) {
+  if (!base) return '/';
+  try {
+    return new URL(base, window.location.origin).pathname.replace(/\/+$/, '') || '/';
+  } catch {
+    return '/';
+  }
+}
 
 fetch(api('/api/front/bootstrap'), { credentials: 'same-origin' })
   .then((r) => r.json())
-  .then((d) => {
-    setBootstrap(d, base);
+  .then((d) => { setBootstrap(d, siteBase); ReactDOM.createRoot(document.getElementById('root')).render(
+    <BootstrapProvider value={d}>
+      <BrowserRouter basename={pathPrefix(siteBase)}>
+        <AppRoutes />
+      </BrowserRouter>
+    </BootstrapProvider>
+  ); })
+  .catch(() => { ReactDOM.createRoot(document.getElementById('root')).render(<h3 style={{textAlign:'center',paddingTop:'30vh'}}>خطا در بارگیری داده‌ها</h3>); });
 
-    // session flashes mirror the blade layout's toastr output
-    if (d.flash) {
-      if (window.toastr) {
-        if (d.flash.success) window.toastr.success(d.flash.success);
-        if (d.flash.error) window.toastr.error(d.flash.error);
-        if (d.flash.warning) window.toastr.warning(d.flash.warning);
-      }
-      // consume them like a redirect would
-      const csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
-      fetch(api('/api/front/flash-clear'), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'X-CSRF-TOKEN': csrf, 'X-Requested-With': 'XMLHttpRequest' },
-      });
-    }
+if (d && d.user) { document.body.dataset.auth = '1'; document.body.classList.add('auth-user'); }
 
-    if (d.user) {
-      document.body.dataset.auth = '1';
-    }
+document.getElementById('root').dataset.appReady = '';
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
-    root.render(
-      <BootstrapProvider value={d}>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
-      </BootstrapProvider>
-    );
-  });
+const FL = d.flash;
+if (FL) {
+  if (window.toastr) {
+    if (FL.success) window.toastr.success(FL.success);
+    if (FL.error) window.toastr.error(FL.error);
+    if (FL.warning) window.toastr.warning(FL.warning);
+  }
+  const csrf = ((document.querySelector('meta[name="csrf-token"]') || {}).content || '');
+  fetch(api('/api/front/flash-clear'), { method: 'POST', credentials: 'same-origin', headers: csfrHeader() });
+}

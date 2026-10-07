@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, routeUrl, absoluteUrl } from '../api';
+import { api, routeUrl, absoluteUrl, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 
@@ -51,7 +51,7 @@ export function Register() {
     e.preventDefault();
     setSubmitting(true);
     const fd = new FormData(e.target);
-    fetch(api('/api/front/register'), { method: 'POST', body: fd, credentials: 'same-origin' })
+    fetch(api('/api/front/register'), { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() })
       .then(async (r) => {
         const d = await r.json();
         setSubmitting(false);

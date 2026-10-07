@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api, absoluteUrl, routeUrl } from '../api';
+import { api, absoluteUrl, routeUrl } from '../api';const csrfHeader = () => {  const meta = document.querySelector('meta[name="csrf-token"]');  if (meta && meta.getAttribute('content')) {    return { 'X-CSRF-TOKEN': meta.getAttribute('content'), 'X-Requested-With': 'XMLHttpRequest' };  }  const ck = document.cookie.match(new RegExp('(?:^|; )' + 'XSRF-TOKEN' + '=([^;]*)'));  const tok = ck ? decodeURIComponent(String(ck[1]).replace(/\+/g, ' ')) : '';  return { 'X-CSRF-TOKEN': tok, 'X-Requested-With': 'XMLHttpRequest' };};
 import { toast } from '../utils';
 import { useBootstrap } from '../store-hooks';
 
@@ -13,7 +13,7 @@ export function Footer() {
     e.preventDefault();
     const fd = new FormData();
     fd.append('email', email);
-    fetch(api('/api/front/subscribe'), { method: 'POST', body: fd, credentials: 'same-origin' })
+    fetch(api('/api/front/subscribe'), { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() })
       .then((r) => r.json())
       .then((d) => {
         if (d.errors) {
