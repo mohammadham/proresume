@@ -2,7 +2,10 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 
 class RouteServiceProvider extends ServiceProvider
@@ -66,6 +69,18 @@ class RouteServiceProvider extends ServiceProvider
         //
         \Route::pattern('domain', '[a-z0-9.\-]+'); 
         parent::boot();
+
+        // /enamad/verify and /enamad/verify/manual are public and CSRF-exempt
+        // because Enamad itself posts to them, so they cannot be authenticated
+        // - and each accepted call spends one HTTPS round trip on
+        // api.enamad.ir (enamad.api.timeout, 30s). Unbounded, that endpoint is
+        // a free amplifier aimed at a third party and a fast way to rewrite
+        // enamad_status. Thirty a minute leaves the admin button and Enamad's
+        // own callbacks plenty of room while capping the abuse; keying by IP
+        // keeps one impatient office behind NAT from locking out the site.
+        RateLimiter::for('enamad-verify', function (Request $request) {
+            return Limit::perMinute(30)->by($request->ip());
+        });
     }
 
     /**
@@ -76,6 +91,14 @@ class RouteServiceProvider extends ServiceProvider
     public function map()
     {
         $this->mapApiRoutes();
+
+        // Gateway callbacks are registered BEFORE the web routes on purpose.
+        // On a path-based install routes/web.php re-registers a whole group with
+        // a '/{username}' prefix, which produces catch-alls like
+        // '/{username}/success'. Laravel keeps the first matching route, so if
+        // web.php went first it would swallow /zarinpal/success, /zibal/success
+        // ... and the customer would land on a 404 instead of their receipt.
+        $this->mapPaymentGatewayRoutes();
 
         $this->mapWebRoutes();
 
@@ -103,6 +126,13 @@ class RouteServiceProvider extends ServiceProvider
      *
      * @return void
      */
+    protected function mapPaymentGatewayRoutes()
+    {
+        Route::middleware('web')
+             ->namespace($this->namespace)
+             ->group(base_path('routes/payment_gateways.php'));
+    }
+
     protected function mapApiRoutes()
     {
         Route::prefix('api')

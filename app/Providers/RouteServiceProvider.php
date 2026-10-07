@@ -2,7 +2,10 @@
 
 namespace App\Providers;
 
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 
 class RouteServiceProvider extends ServiceProvider
@@ -66,6 +69,18 @@ class RouteServiceProvider extends ServiceProvider
         //
         \Route::pattern('domain', '[a-z0-9.\-]+'); 
         parent::boot();
+
+        // /enamad/verify and /enamad/verify/manual are public and CSRF-exempt
+        // because Enamad itself posts to them, so they cannot be authenticated
+        // - and each accepted call spends one HTTPS round trip on
+        // api.enamad.ir (enamad.api.timeout, 30s). Unbounded, that endpoint is
+        // a free amplifier aimed at a third party and a fast way to rewrite
+        // enamad_status. Thirty a minute leaves the admin button and Enamad's
+        // own callbacks plenty of room while capping the abuse; keying by IP
+        // keeps one impatient office behind NAT from locking out the site.
+        RateLimiter::for('enamad-verify', function (Request $request) {
+            return Limit::perMinute(30)->by($request->ip());
+        });
     }
 
     /**

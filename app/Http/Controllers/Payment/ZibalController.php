@@ -2,17 +2,12 @@
 
 namespace App\Http\Controllers\Payment;
 
-use App\Http\Controllers\User\UserCheckoutController;
-use App\Http\Controllers\Front\CheckoutController;
-use App\Http\Helpers\UserPermissionHelper;
-use App\Models\Package;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
-use App\Http\Helpers\MegaMailer;
+use App\Http\Controllers\Payment\Concerns\GrantsPurchase;
 use App\Models\Language;
 use App\Models\PaymentGateway;
 use App\Models\Transaction;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -22,6 +17,8 @@ use Redirect;
 
 class ZibalController extends Controller
 {
+    use GrantsPurchase;
+
     private $merchant_id;
     private $sandbox_mode;
     private $callback_url;
@@ -210,14 +207,6 @@ class ZibalController extends Controller
             // Code 100 = Success, 201 = Already verified
             if (isset($result['result']) && in_array($result['result'], [100, 201]) && $amountOk) {
                 $ref_id = $result['refNumber'] ?? '';
-                $paymentFor = Session::get('paymentFor');
-                $package = Package::find($requestData['package_id']);
-                $transaction_id = UserPermissionHelper::uniqidReal(8);
-                $transaction_details = json_encode([
-                    'trackId' => $trackId,
-                    'ref_id' => $ref_id,
-                    'code' => $result['result']
-                ]);
 
                 // Update transaction status
                 $transaction->update([
@@ -225,67 +214,11 @@ class ZibalController extends Controller
                     'tracking_code' => $ref_id,
                 ]);
 
-                if ($paymentFor == 'membership') {
-                    $amount = $requestData['price'];
-                    $password = $requestData['password'];
-                    $checkout = new CheckoutController();
-                    $user = $checkout->store($requestData, $transaction_id, $transaction_details, $amount, $be, $password);
+                Session::forget('zibal_track_id');
 
-                    $lastMemb = $user->memberships()->orderBy('id', 'DESC')->first();
-                    $activation = Carbon::parse($lastMemb->start_date);
-                    $expire = Carbon::parse($lastMemb->expire_date);
-                    $file_name = $this->makeInvoice($requestData, 'membership', $user, $password, $amount, 'Zibal', $requestData['phone'], $be->base_currency_symbol_position, $be->base_currency_symbol, $be->base_currency_text, $transaction_id, $package->title);
-
-                    $mailer = new MegaMailer();
-                    $data = [
-                        'toMail' => $user->email,
-                        'toName' => $user->fname,
-                        'username' => $user->username,
-                        'package_title' => $package->title,
-                        'package_price' => ($be->base_currency_text_position == 'left' ? $be->base_currency_text . ' ' : '') . $package->price . ($be->base_currency_text_position == 'right' ? ' ' . $be->base_currency_text : ''),
-                        'activation_date' => $activation->toFormattedDateString(),
-                        'expire_date' => Carbon::parse($expire->toFormattedDateString())->format('Y') == '9999' ? 'Lifetime' : $expire->toFormattedDateString(),
-                        'membership_invoice' => $file_name,
-                        'website_title' => $bs->website_title,
-                        'templateType' => 'registration_with_premium_package',
-                        'type' => 'registrationWithPremiumPackage',
-                    ];
-                    $mailer->mailFromAdmin($data);
-                    session()->flash('success', __('successful payment'));
-                    Session::forget('request');
-                    Session::forget('paymentFor');
-                    Session::forget('zibal_track_id');
-                    return redirect()->route('success.page');
-                } elseif ($paymentFor == 'extend') {
-                    $amount = $requestData['price'];
-                    $password = uniqid('qrcode');
-                    $checkout = new UserCheckoutController();
-                    $user = $checkout->store($requestData, $transaction_id, $transaction_details, $amount, $be, $password);
-                    $lastMemb = $user->memberships()->orderBy('id', 'DESC')->first();
-                    $activation = Carbon::parse($lastMemb->start_date);
-                    $expire = Carbon::parse($lastMemb->expire_date);
-                    $file_name = $this->makeInvoice($requestData, 'extend', $user, $password, $amount, $requestData['payment_method'], $user->phone_number, $be->base_currency_symbol_position, $be->base_currency_symbol, $be->base_currency_text, $transaction_id, $package->title);
-                    $mailer = new MegaMailer();
-                    $data = [
-                        'toMail' => $user->email,
-                        'toName' => $user->fname,
-                        'username' => $user->username,
-                        'package_title' => $package->title,
-                        'package_price' => ($be->base_currency_text_position == 'left' ? $be->base_currency_text . ' ' : '') . $package->price . ($be->base_currency_text_position == 'right' ? ' ' . $be->base_currency_text : ''),
-                        'activation_date' => $activation->toFormattedDateString(),
-                        'expire_date' => Carbon::parse($expire->toFormattedDateString())->format('Y') == '9999' ? 'Lifetime' : $expire->toFormattedDateString(),
-                        'membership_invoice' => $file_name,
-                        'website_title' => $bs->website_title,
-                        'templateType' => 'membership_extend',
-                        'type' => 'membershipExtend',
-                    ];
-                    $mailer->mailFromAdmin($data);
-                    session()->flash('success', __('successful payment'));
-                    Session::forget('request');
-                    Session::forget('paymentFor');
-                    Session::forget('zibal_track_id');
-                    return redirect()->route('success.page');
-                }
+                // Delivery goes through the shared GrantsPurchase path - the
+                // same one IdPay, NextPay and Pay.ir already call.
+                return $this->grantPurchase(is_array($requestData) ? $requestData : [], $transaction, 'Zibal', $be, $bs);
             } else {
                 $transaction->update(['status' => 'failed']);
                 $error_message = !$amountOk
@@ -310,8 +243,6 @@ class ZibalController extends Controller
             ]);
             return redirect($cancel_url)->with('error', 'خطا در تایید پرداخت.');
         }
-
-        return redirect($cancel_url);
     }
 
     public function cancelPayment()

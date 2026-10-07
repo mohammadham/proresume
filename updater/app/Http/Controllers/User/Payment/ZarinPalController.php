@@ -6,6 +6,7 @@ use App\Http\Controllers\Front\UsercheckoutController;
 use App\Http\Helpers\MegaMailer;
 use App\Models\Package;
 use App\Models\Transaction;
+use App\Http\Controllers\User\Payment\Concerns\HandlesLostCheckout;
 use App\Models\User\UserPaymentGateway;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
@@ -22,6 +23,8 @@ use Illuminate\Support\Str;
 
 class ZarinPalController extends Controller
 {
+    use HandlesLostCheckout;
+
     private $merchant_id;
     private $sandbox_mode;
     private $callback_url;
@@ -223,6 +226,15 @@ class ZarinPalController extends Controller
             if (isset($result['data']['code']) && in_array($result['data']['code'], [100, 101])) {
                 $ref_id = $result['data']['ref_id'] ?? '';
                 $paymentFor = Session::get('paymentFor');
+
+                // The buyer came back without the session this payment
+                // started in (a server-to-server POST carries no cookie,
+                // and so do other devices, cleared cookies and expiry).
+                // The money is real at this point; delivering nothing
+                // silently is what this guard prevents.
+                if ($this->checkoutPayloadLost($requestData, $paymentFor)) {
+                    return $this->lostCheckout($transaction, 'ZarinPal', $paymentFor);
+                }
                 $package = Package::find($requestData['package_id']);
                 $transaction_id = UserPermissionHelper::uniqidReal(8);
                 $transaction_details = json_encode([

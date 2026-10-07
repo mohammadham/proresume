@@ -6,6 +6,7 @@ use App\Http\Controllers\Front\UsercheckoutController;
 use App\Http\Helpers\MegaMailer;
 use App\Models\Package;
 use App\Models\Transaction;
+use App\Http\Controllers\User\Payment\Concerns\HandlesLostCheckout;
 use App\Models\User\UserPaymentGateway;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
@@ -22,6 +23,17 @@ use Illuminate\Support\Str;
 
 class MellatController extends Controller
 {
+    use HandlesLostCheckout;
+
+    // ext-soap publishes WSDL_CACHE_NONE as a *global* constant, but the
+    // extension is optional - it ships disabled in the stock XAMPP php.ini.
+    // An unqualified WSDL_CACHE_NONE therefore resolves against this namespace
+    // and dies with Error: class "WSDL_CACHE_NONE" not found, which is not an
+    // Exception, so no catch block saw it and the Mellat callback returned 500
+    // with its row pinned at 'processing'. ext-soap's value is 1; pinning it
+    // here keeps the option valid on hosts with and without the extension.
+    private const WSDL_CACHE_NONE = 1;
+
     private $terminal_id;
     private $username;
     private $password;
@@ -125,10 +137,10 @@ class MellatController extends Controller
 
         // Use PHP SoapClient with WSDL
         try {
-            $client = new \SoapClient($this->wsdl_url, [
+            $client = $this->soapClient([
                 'trace' => 1,
                 'exceptions' => true,
-                'cache_wsdl' => WSDL_CACHE_NONE,
+                'cache_wsdl' => self::WSDL_CACHE_NONE,
                 'connection_timeout' => 30,
                 'encoding' => 'UTF-8'
             ]);
@@ -210,6 +222,27 @@ class MellatController extends Controller
         }
     }
 
+    /**
+     * A Shaparak SOAP client, or an ordinary failure instead of a fatal one.
+     *
+     * `new \SoapClient()` raises Error when ext-soap is missing, and Error is
+     * not an Exception - so it used to escape every handler here. A
+     * RuntimeException is, which means the existing catches deal with it and
+     * the transaction ends up in a state an operator can find instead of
+     * 'processing' forever.
+     *
+     * @param  array  $options  SoapClient options, unchanged.
+     */
+    private function soapClient(array $options)
+    {
+        if (!class_exists(\SoapClient::class)) {
+            throw new \RuntimeException(
+                'ext-soap is not enabled on this server, so Bank Mellat payments cannot be verified'
+            );
+        }
+
+        return new \SoapClient($this->wsdl_url, $options);
+    }
     public function successPayment(Request $request)
     {
         $requestData = Session::get('request');
@@ -279,10 +312,10 @@ class MellatController extends Controller
         $localTime = date('His');
 
         try {
-            $client = new \SoapClient($this->wsdl_url, [
+            $client = $this->soapClient([
                 'trace' => 1,
                 'exceptions' => true,
-                'cache_wsdl' => WSDL_CACHE_NONE,
+                'cache_wsdl' => self::WSDL_CACHE_NONE,
                 'connection_timeout' => 30,
                 'encoding' => 'UTF-8'
             ]);
@@ -311,6 +344,15 @@ class MellatController extends Controller
             // Code 0 = Success
             if ($verifyResult == 0) {
                 $paymentFor = Session::get('paymentFor');
+
+                // The buyer came back without the session this payment
+                // started in (a server-to-server POST carries no cookie,
+                // and so do other devices, cleared cookies and expiry).
+                // The money is real at this point; delivering nothing
+                // silently is what this guard prevents.
+                if ($this->checkoutPayloadLost($requestData, $paymentFor)) {
+                    return $this->lostCheckout($transaction, 'Mellat', $paymentFor);
+                }
                 $package = Package::find($requestData['package_id']);
                 $transaction_id = UserPermissionHelper::uniqidReal(8);
                 $transaction_details = json_encode([
@@ -407,11 +449,17 @@ class MellatController extends Controller
                 return redirect($cancel_url)->with('error', $error_message);
             }
         } catch (\SoapFault $e) {
-            $transaction->update(['status' => 'failed']);
+            // ResCode 0 is the bank confirming it captured the money, so
+            // 'failed' - which reads as 'no money moved' - would be a lie.
+            // 'unfulfilled' is terminal and says what actually happened.
+            $transaction->update(['status' => 'unfulfilled']);
             Log::channel('payment')->error('Mellat SOAP verify error (vendor)', ['refId' => $refId, 'error' => $e->getMessage()]);
             return redirect($cancel_url)->with('error', 'خطا در تایید پرداخت.');
         } catch (\Exception $e) {
-            $transaction->update(['status' => 'failed']);
+            // ResCode 0 is the bank confirming it captured the money, so
+            // 'failed' - which reads as 'no money moved' - would be a lie.
+            // 'unfulfilled' is terminal and says what actually happened.
+            $transaction->update(['status' => 'unfulfilled']);
             Log::channel('payment')->error('Mellat verify error (vendor)', ['refId' => $refId, 'error' => $e->getMessage()]);
             return redirect($cancel_url)->with('error', 'خطا در تایید پرداخت.');
         }
@@ -469,10 +517,10 @@ class MellatController extends Controller
     {
         // Bank Mellat SOAP API for refund/bpSettleRequest
         try {
-            $client = new \SoapClient($this->wsdl_url, [
+            $client = $this->soapClient([
                 'trace' => 1,
                 'exceptions' => true,
-                'cache_wsdl' => WSDL_CACHE_NONE,
+                'cache_wsdl' => self::WSDL_CACHE_NONE,
                 'connection_timeout' => 30,
                 'encoding' => 'UTF-8'
             ]);
@@ -572,10 +620,10 @@ class MellatController extends Controller
     {
         // Bank Mellat SOAP API for inquiry
         try {
-            $client = new \SoapClient($this->wsdl_url, [
+            $client = $this->soapClient([
                 'trace' => 1,
                 'exceptions' => true,
-                'cache_wsdl' => WSDL_CACHE_NONE,
+                'cache_wsdl' => self::WSDL_CACHE_NONE,
                 'connection_timeout' => 30,
                 'encoding' => 'UTF-8'
             ]);
@@ -635,10 +683,10 @@ class MellatController extends Controller
     {
         // Bank Mellat SOAP API for reversal
         try {
-            $client = new \SoapClient($this->wsdl_url, [
+            $client = $this->soapClient([
                 'trace' => 1,
                 'exceptions' => true,
-                'cache_wsdl' => WSDL_CACHE_NONE,
+                'cache_wsdl' => self::WSDL_CACHE_NONE,
                 'connection_timeout' => 30,
                 'encoding' => 'UTF-8'
             ]);

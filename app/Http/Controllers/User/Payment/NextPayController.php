@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\User\Payment;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Front\UserCheckoutController;
 use App\Models\Language;
 use App\Models\User\BasicSetting;
+use App\Http\Controllers\User\Payment\Concerns\HandlesLostCheckout;
 use App\Models\User\UserPaymentGateway;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -17,6 +19,8 @@ use App\Models\Transaction;
 
 class NextPayController extends Controller
 {
+    use HandlesLostCheckout;
+
     private $api_key;
     private $sandbox_mode;
     private $callback_url;
@@ -213,7 +217,9 @@ class NextPayController extends Controller
                     'api_key' => $this->api_key,
                     'trans_id' => $trans_id,
                     'order_id' => $session_order_id,
-                    'amount' => Session::get('amount'),
+                    // the Rial figure this transaction was opened with - the
+                    // session copy is the raw input, and null on a POST callback
+                    'amount' => $transaction->amount,
                 ]);
 
                 $result = $response->json();
@@ -228,9 +234,13 @@ class NextPayController extends Controller
                 if (isset($result['code']) && $result['code'] == 0) {
                     $transaction_id = 'NEXTPAY_' . $trans_id;
 
-                    // P1-4: Amount mismatch guard
+                    // P1-4: Amount mismatch guard. The expected amount comes
+                    // from the transaction row: the row holds the figure the
+                    // provider charged, while the session copy is the raw
+                    // input (Toman on an IRT install) and is absent entirely
+                    // on a server-to-server POST callback.
                     $verifiedAmount = isset($result['amount']) ? (int) $result['amount'] : null;
-                    $expectedAmount = (int) Session::get('amount');
+                    $expectedAmount = (int) $transaction->amount;
                     if ($verifiedAmount !== null && $verifiedAmount !== $expectedAmount) {
                         Log::channel('payment')->warning('NextPay amount mismatch', [
                             'trans_id' => $trans_id,
@@ -249,6 +259,15 @@ class NextPayController extends Controller
                     ]);
                     $amount = Session::get('amount');
                     $paymentFor = Session::get('paymentFor');
+
+                    // The buyer came back without the session this payment
+                    // started in (a server-to-server POST carries no cookie,
+                    // and so do other devices, cleared cookies and expiry).
+                    // The money is real at this point; delivering nothing
+                    // silently is what this guard prevents.
+                    if ($this->checkoutPayloadLost($requestData, $paymentFor)) {
+                        return $this->lostCheckout($transaction, 'NextPay', $paymentFor);
+                    }
 
                     $checkout = new UserCheckoutController();
                     $user = $checkout->store($requestData, $transaction_id, $transaction_details, $amount, $be, uniqid('qrcode'));

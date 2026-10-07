@@ -26,6 +26,8 @@
  *   W9 manual route        -> /enamad/verify/manual shares the same guard
  *   W9b manual success     -> 200 success on a good payload
  *   W10 no-credentials regression: status=1 survives W4/W5/W6 untouched
+ *   W10b throttle           -> 40 posts from one IP: 30 served, 10 x 429, and
+ *                             no upstream fan-out past the limit
  *   W11 timeout (1s cfg)   -> 500, cURL 28 via the exception catch, row safe
  *
  * Usage: php tests/enamad_web_harness.php
@@ -201,14 +203,22 @@ register_shutdown_function($restoreRow);
 /**
  * Dispatch a real request through the HTTP kernel.
  * Returns [statusCode, decodedJsonArray, rawBody].
+ *
+ * $ip defaults to a fresh TEST-NET-3 address per call. The verify endpoint is
+ * rate limited per IP, so every scenario gets its own budget and stays
+ * independent of the others and of how many times the harness ran in the
+ * past minute. Pass a fixed $ip to share one bucket on purpose.
  */
-function postVerify(string $uri = '/enamad/verify'): array
+function postVerify(string $uri = '/enamad/verify', ?string $ip = null): array
 {
-    global $kernel, $app, $lastMessage;
+    global $kernel, $app, $lastMessage, $verifyCalls;
+
+    $ip = $ip ?: '198.51.100.' . (($verifyCalls++ % 253) + 1);
 
     $request = Request::create('http://localhost' . $uri, 'POST', [], [], [], [
         'HTTP_HOST' => 'localhost',       // must satisfy Route::domain(env('WEBSITE_HOST'))
         'HTTP_ACCEPT' => 'application/json',
+        'REMOTE_ADDR' => $ip,
     ]);
     // routing resolves 'request' out of the container; bind the same instance
     $app->instance('request', $request);
@@ -252,6 +262,8 @@ function logTail(): string
 }
 
 /** Each closure returns [ok(bool), detail(string)]. */
+$verifyCalls = 0;
+
 function scenario(string $name, callable $fn): void
 {
     global $results, $lastMessage;
@@ -424,6 +436,40 @@ try {
         $row = refreshRow();
         $ok = $row->enamad_status == 1 && $row->enamad_expire_date === '2030-01-01';
         return [$ok, "status={$row->enamad_status}, expire={$row->enamad_expire_date}"];
+    });
+
+    // W10b: the flood is refused BEFORE it spends an upstream call.
+    // Every accepted verify is one HTTPS request to api.enamad.ir, so 40
+    // back-to-back posts from one IP must not become 40 upstream requests.
+    scenario('W10b throttle', function () {
+        $reqLog = sys_get_temp_dir() . '/mock_web_requests.log';
+        // One mock entry is several lines (request line + body + blank), so
+        // count the request marker, the way the payload check at the end does.
+        $countUpstream = function () use ($reqLog) {
+            return is_file($reqLog)
+                ? substr_count((string) @file_get_contents($reqLog), 'POST /verify')
+                : 0;
+        };
+        $before = $countUpstream();
+
+        // one bucket for the whole flood, fresh per RUN: a hard-coded address
+        // would still hold 40 of its 30/min budget when the harness runs twice
+        // inside the same minute, and the second run would be all 429s.
+        $floodIp = '198.51.100.' . ((getmypid() % 200) + 20);
+
+        $codes = [];
+        for ($i = 0; $i < 40; $i++) {
+            [$code] = postVerify('/enamad/verify', $floodIp);
+            $codes[] = $code;
+        }
+        $served = count(array_filter($codes, fn ($c) => $c === 200));
+        $limited = count(array_filter($codes, fn ($c) => $c === 429));
+        $spent = $countUpstream() - $before;
+
+        // exactly the limiter's budget got through, and the refusals cost
+        // the network nothing - that is the whole point of the guard
+        $ok = $served === 30 && $limited === 10 && $spent === 30;
+        return [$ok, "served=$served, 429=$limited, upstream=$spent (limit 30/min)"];
     });
 
     // W11: timeout -> exception catch. Kept LAST on purpose: the mock server

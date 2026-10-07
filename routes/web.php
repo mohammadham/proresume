@@ -74,11 +74,13 @@ Route::domain($domain)->group(function () {
     // them made every POST return 419 and the verification could never run.
     Route::post('/enamad/verify', 'EnamadController@verify')
         ->withoutMiddleware([\App\Http\Middleware\VerifyCsrfToken::class])
+        ->middleware('throttle:enamad-verify')
         ->name('enamad.verify');
     Route::get('/enamad/status', 'EnamadController@status')->name('enamad.status');
     Route::get('/enamad/logo', 'EnamadController@logo')->name('enamad.logo');
     Route::post('/enamad/verify/manual', 'EnamadController@manualVerify')
         ->withoutMiddleware([\App\Http\Middleware\VerifyCsrfToken::class])
+        ->middleware('throttle:enamad-verify')
         ->name('enamad.verify.manual');
 
     Route::group(['middleware' => ['web', 'guest', 'setlang']], function () {

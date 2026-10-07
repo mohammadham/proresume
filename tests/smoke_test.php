@@ -377,6 +377,34 @@ $sealExit === 0
     ? ok('enamad footer harness: every footer renders the seal and the updater carries it')
     : bad('enamad footer harness failed');
 
+// ============================================================ phase 10
+echo "== Phase 10: gateway amount guards read the transaction row ==\n";
+$amtOut = [];
+$lines = exec('php tests/vendor_amount_guard_check.php 2>&1', $amtOut, $amtExit);
+foreach ($amtOut as $line) {
+    if (strpos($line, 'Imagick') !== false) {
+        continue;
+    }
+    echo '    ' . $line . "\n";
+}
+$amtExit === 0
+    ? ok('vendor amount guards compare the transaction row, not the session')
+    : bad('a gateway amount guard reads the session again - it can reject a paid order');
+
+// ============================================================ phase 11
+echo "== Phase 11: vendor callbacks survive a lost checkout session ==\n";
+$lostOut = [];
+$lines = exec('php tests/vendor_lost_session_check.php 2>&1', $lostOut, $lostExit);
+foreach ($lostOut as $line) {
+    if (strpos($line, 'Imagick') !== false) {
+        continue;
+    }
+    echo '    ' . $line . "\n";
+}
+$lostExit === 0
+    ? ok('a callback without its session marks the row unfulfilled and sends the buyer to support')
+    : bad('a vendor callback would still dereference a missing session after taking the money');
+
 // ============================================================ summary
 echo "== Summary ==\n";
 echo "PASS: $passes  FAIL: $failures\n";

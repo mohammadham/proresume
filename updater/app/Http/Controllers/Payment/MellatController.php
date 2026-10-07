@@ -2,17 +2,12 @@
 
 namespace App\Http\Controllers\Payment;
 
-use App\Http\Controllers\User\UserCheckoutController;
-use App\Http\Controllers\Front\CheckoutController;
-use App\Http\Helpers\UserPermissionHelper;
-use App\Models\Package;
 use Illuminate\Http\Request;
 use App\Http\Controllers\Controller;
-use App\Http\Helpers\MegaMailer;
+use App\Http\Controllers\Payment\Concerns\GrantsPurchase;
 use App\Models\Language;
 use App\Models\PaymentGateway;
 use App\Models\Transaction;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -22,6 +17,8 @@ use Redirect;
 
 class MellatController extends Controller
 {
+    use GrantsPurchase;
+
     private $terminal_id;
     private $username;
     private $password;
@@ -283,14 +280,6 @@ class MellatController extends Controller
 
                 if ($verifyResult == 0) {
                     // Payment verified successfully
-                    $paymentFor = Session::get('paymentFor');
-                    $package = Package::find($requestData['package_id']);
-                    $transaction_id = UserPermissionHelper::uniqidReal(8);
-                    $transaction_details = json_encode([
-                        'refId' => $refId,
-                        'orderId' => $transaction->order_id,
-                        'verifyResult' => $verifyResult
-                    ]);
 
                     // Update transaction status
                     $transaction->update([
@@ -298,69 +287,12 @@ class MellatController extends Controller
                         'tracking_code' => $refId,
                     ]);
 
-                    if ($paymentFor == 'membership') {
-                        $amount = $requestData['price'];
-                        $password = $requestData['password'];
-                        $checkout = new CheckoutController();
-                        $user = $checkout->store($requestData, $transaction_id, $transaction_details, $amount, $be, $password);
+                    Session::forget('mellat_refId');
+                    Session::forget('mellat_orderId');
 
-                        $lastMemb = $user->memberships()->orderBy('id', 'DESC')->first();
-                        $activation = Carbon::parse($lastMemb->start_date);
-                        $expire = Carbon::parse($lastMemb->expire_date);
-                        $file_name = $this->makeInvoice($requestData, 'membership', $user, $password, $amount, 'Mellat', $requestData['phone'], $be->base_currency_symbol_position, $be->base_currency_symbol, $be->base_currency_text, $transaction_id, $package->title);
-
-                        $mailer = new MegaMailer();
-                        $data = [
-                            'toMail' => $user->email,
-                            'toName' => $user->fname,
-                            'username' => $user->username,
-                            'package_title' => $package->title,
-                            'package_price' => ($be->base_currency_text_position == 'left' ? $be->base_currency_text . ' ' : '') . $package->price . ($be->base_currency_text_position == 'right' ? ' ' . $be->base_currency_text : ''),
-                            'activation_date' => $activation->toFormattedDateString(),
-                            'expire_date' => Carbon::parse($expire->toFormattedDateString())->format('Y') == '9999' ? 'Lifetime' : $expire->toFormattedDateString(),
-                            'membership_invoice' => $file_name,
-                            'website_title' => $bs->website_title,
-                            'templateType' => 'registration_with_premium_package',
-                            'type' => 'registrationWithPremiumPackage',
-                        ];
-                        $mailer->mailFromAdmin($data);
-                        session()->flash('success', __('successful payment'));
-                        Session::forget('request');
-                        Session::forget('paymentFor');
-                        Session::forget('mellat_refId');
-                        Session::forget('mellat_orderId');
-                        return redirect()->route('success.page');
-                    } elseif ($paymentFor == 'extend') {
-                        $amount = $requestData['price'];
-                        $password = uniqid('qrcode');
-                        $checkout = new UserCheckoutController();
-                        $user = $checkout->store($requestData, $transaction_id, $transaction_details, $amount, $be, $password);
-                        $lastMemb = $user->memberships()->orderBy('id', 'DESC')->first();
-                        $activation = Carbon::parse($lastMemb->start_date);
-                        $expire = Carbon::parse($lastMemb->expire_date);
-                        $file_name = $this->makeInvoice($requestData, 'extend', $user, $password, $amount, $requestData['payment_method'], $user->phone_number, $be->base_currency_symbol_position, $be->base_currency_symbol, $be->base_currency_text, $transaction_id, $package->title);
-                        $mailer = new MegaMailer();
-                        $data = [
-                            'toMail' => $user->email,
-                            'toName' => $user->fname,
-                            'username' => $user->username,
-                            'package_title' => $package->title,
-                            'package_price' => ($be->base_currency_text_position == 'left' ? $be->base_currency_text . ' ' : '') . $package->price . ($be->base_currency_text_position == 'right' ? ' ' . $be->base_currency_text : ''),
-                            'activation_date' => $activation->toFormattedDateString(),
-                            'expire_date' => Carbon::parse($expire->toFormattedDateString())->format('Y') == '9999' ? 'Lifetime' : $expire->toFormattedDateString(),
-                            'membership_invoice' => $file_name,
-                            'website_title' => $bs->website_title,
-                            'templateType' => 'membership_extend',
-                            'type' => 'membershipExtend',
-                        ];
-                        $mailer->mailFromAdmin($data);
-                        session()->flash('success', __('successful payment'));
-                        Session::forget('request');
-                        Session::forget('paymentFor');
-                        Session::forget('mellat_refId');
-                        Session::forget('mellat_orderId');
-                        return redirect()->route('success.page');
-                    }
+                    // Delivery goes through the shared GrantsPurchase path - the
+                    // same one IdPay, NextPay and Pay.ir already call.
+                    return $this->grantPurchase(is_array($requestData) ? $requestData : [], $transaction, 'Mellat', $be, $bs);
                 } else {
                     // Verification failed
                     $error_messages = [
@@ -423,10 +355,6 @@ class MellatController extends Controller
             ]);
             return redirect($cancel_url)->with('error', $error_message);
         }
-        // Verified payment but unknown checkout type: return a response, not
-        // null - a controller returning null is a 500 on a paid order.
-        Log::channel('payment')->error('Mellat verified payment outside a membership/extend checkout', ['refId' => $refId, 'payment_for' => Session::get('paymentFor')]);
-        return redirect()->route('front.pricing')->with('error', 'پرداخت تأیید شد اما نوع خرید مشخص نیست. با پشتیبانی تماس بگیرید.');
     }
 
     public function cancelPayment()

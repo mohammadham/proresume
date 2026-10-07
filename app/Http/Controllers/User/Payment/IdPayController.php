@@ -5,6 +5,7 @@ namespace App\Http\Controllers\User\Payment;
 use App\Http\Controllers\Front\UserCheckoutController;
 use App\Http\Helpers\MegaMailer;
 use App\Models\Package;
+use App\Http\Controllers\User\Payment\Concerns\HandlesLostCheckout;
 use App\Models\User\UserPaymentGateway;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
@@ -21,6 +22,8 @@ use App\Models\Transaction;
 
 class IdPayController extends Controller
 {
+    use HandlesLostCheckout;
+
     private $api_key;
     private $sandbox_mode;
     private $callback_url;
@@ -233,9 +236,13 @@ class IdPayController extends Controller
                 if (isset($result['status']) && $result['status'] == '100') {
                     $transaction_id = $result['track_id'] ?? 'IDPAY_' . Str::uuid()->toString();
 
-                    // P1-4: Amount mismatch guard
+                    // P1-4: Amount mismatch guard. The expected amount comes
+                    // from the transaction row: the row holds the figure the
+                    // provider charged, while the session copy is the raw
+                    // input (Toman on an IRT install) and is absent entirely
+                    // on a server-to-server POST callback.
                     $verifiedAmount = isset($result['amount']) ? (int) $result['amount'] : null;
-                    $expectedAmount = (int) Session::get('amount');
+                    $expectedAmount = (int) $transaction->amount;
                     if ($verifiedAmount !== null && $verifiedAmount !== $expectedAmount) {
                         Log::channel('payment')->warning('IDPay amount mismatch', [
                             'payment_id' => $payment_id,
@@ -253,6 +260,15 @@ class IdPayController extends Controller
                     ]);
                     $amount = Session::get('amount');
                     $paymentFor = Session::get('paymentFor');
+
+                    // The buyer came back without the session this payment
+                    // started in (a server-to-server POST carries no cookie,
+                    // and so do other devices, cleared cookies and expiry).
+                    // The money is real at this point; delivering nothing
+                    // silently is what this guard prevents.
+                    if ($this->checkoutPayloadLost($requestData, $paymentFor)) {
+                        return $this->lostCheckout($transaction, 'IdPay', $paymentFor);
+                    }
 
                     $checkout = new UserCheckoutController();
                     $user = $checkout->store($requestData, $transaction_id, $transaction_details, $amount, $be, uniqid('qrcode'));
