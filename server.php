@@ -26,7 +26,16 @@ $uri = urldecode(
 |
 */
 
-$basePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
+// Strip the install folder only when this shim itself is the executing
+// script (the Apache rewrite flow, where SCRIPT_NAME is
+// "/<install-folder>/server.php"). Under `php artisan serve` the PHP
+// cli-server reports SCRIPT_NAME as the requested path whenever it contains
+// a dot (e.g. "/react/index.html"), so dirname() would equal the first URI
+// segment and every dotted SPA asset request would be wrongly stripped to a
+// non-existent route. The built-in server needs no stripping at all.
+$scriptName = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
+$viaShim = in_array(basename($scriptName), ['server.php', 'index.php'], true);
+$basePath = $viaShim ? rtrim(dirname($scriptName), '/') : '';
 
 if ($basePath !== '' && $basePath !== '/' && $uri !== null) {
     $matchesBasePath = $uri === $basePath || strpos($uri, $basePath . '/') === 0;
@@ -58,4 +67,4 @@ if ($uri !== '/' && file_exists(__DIR__.'/public'.$uri)) {
     return false;
 }
 
-require_once __DIR__.'/public/index.php';
+require_once __DIR__.'/public/index.php';

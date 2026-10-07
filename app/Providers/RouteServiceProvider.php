@@ -99,6 +99,12 @@ class RouteServiceProvider extends ServiceProvider
      */
     protected function mapWebRoutes()
     {
+        // React public frontend (JSON API always on, SPA routes gated by REACT_FRONT).
+        // Registered BEFORE web.php so that, when enabled, the SPA routes win
+        // the public paths; with REACT_FRONT=0 nothing changes at all.
+        Route::middleware('web')
+             ->group(base_path('routes/react_front.php'));
+
         Route::middleware('web')
              ->namespace($this->namespace)
              ->group(base_path('routes/web.php'));
