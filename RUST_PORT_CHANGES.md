@@ -329,3 +329,7 @@
 ## ۲۸. زیرصفحات وبلاگ و فرم تماس میکروسایت مستأجر (`microsite.rs`)
 - `GET /{username}/blogs`: فهرست وبلاگ‌های منتشرشده مستأجر (SSR).
 - `GET /{username}/contact` و `POST /{username}/contact`: فرم تماس عمومی مستأجر با ذخیره مستقیم در جدول `user_contact_messages`.
+
+## ۲۹. تنظیمات SEO و مدیریت پاپ‌آپ‌های ادمین (`admin_crud_more.rs`)
+- `GET /admin/seo` و `POST /admin/seo/update`: ویرایش کلیدواژه و توضیحات متای صفحه اصلی و قیمت‌ها برای زبان پیش‌فرض.
+- `GET /admin/popups` و `POST /admin/popups/{id}/toggle`: نمایش و فعال/غیرفعال‌سازی پاپ‌آپ‌های اعلانات.

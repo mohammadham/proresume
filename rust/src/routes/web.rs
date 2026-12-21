@@ -103,6 +103,10 @@ pub fn routes(route: &mut Router) {
         route.post("/menus/update", admin_crud_more::menus_update);
         route.get("/roles", admin_crud_more::roles_index);
         route.get("/admins", admin_crud_more::admins_index);
+        route.get("/seo", admin_crud_more::seo_index);
+        route.post("/seo/update", admin_crud_more::seo_update);
+        route.get("/popups", admin_crud_more::popups_index);
+        route.post("/popups/{id}/toggle", admin_crud_more::popup_toggle);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);

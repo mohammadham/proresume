@@ -55,6 +55,25 @@ struct AdminListRow {
     status: i64,
 }
 
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct SeoRow {
+    id: i64,
+    language_id: i64,
+    home_meta_keywords: Option<String>,
+    home_meta_description: Option<String>,
+    pricing_meta_keywords: Option<String>,
+    pricing_meta_description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct PopupListRow {
+    id: i64,
+    name: Option<String>,
+    popup_type: i64,
+    status: i64,
+    delay: i64,
+}
+
 async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow, Response> {
     let Some(aid) = session.get::<i64>("admin_id") else {
         return Err(Redirect::to(&format!("{}/admin/login", site.base_url())).into_response());
@@ -397,6 +416,115 @@ pub async fn admins_index(session: Session, site: Section<Site>) -> laravel::Res
         rtl: false, base_color: &color, csrf: &session.token(),
         flash_success: None, flash_error: None, nav: &nav, body: &body,
     }))
+}
+
+// ---------- SEO & Popups ----------
+
+pub async fn seo_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
+    let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
+    let lid = default_lang_id().await;
+    let (brand, color) = brand_info().await;
+    let csrf = session.token();
+    let row = db::query!(
+        "SELECT id, language_id, home_meta_keywords, home_meta_description, pricing_meta_keywords, pricing_meta_description \
+         FROM seos WHERE language_id = {lid} LIMIT 1"
+    ).select_one_as::<SeoRow>().await?;
+    let (hk, hd, pk, pd) = match row {
+        Some(r) => (
+            r.home_meta_keywords.unwrap_or_default(),
+            r.home_meta_description.unwrap_or_default(),
+            r.pricing_meta_keywords.unwrap_or_default(),
+            r.pricing_meta_description.unwrap_or_default(),
+        ),
+        None => (String::new(), String::new(), String::new(), String::new()),
+    };
+    let body = format!(
+        r#"<div class="card" style="max-width:720px"><h3>SEO Settings (Default Language)</h3>
+<form method="post" action="/admin/seo/update"><input type="hidden" name="_token" value="{csrf}">
+  <div class="field"><label>Home Meta Keywords</label><input name="home_meta_keywords" value="{hk}"></div>
+  <div class="field"><label>Home Meta Description</label><textarea name="home_meta_description" rows="2">{hd}</textarea></div>
+  <div class="field"><label>Pricing Meta Keywords</label><input name="pricing_meta_keywords" value="{pk}"></div>
+  <div class="field"><label>Pricing Meta Description</label><textarea name="pricing_meta_description" rows="2">{pd}</textarea></div>
+  <button class="btn" type="submit">Save SEO</button>
+</form></div>"#,
+        csrf = esc(&csrf), hk = esc(&hk), hd = esc(&hd), pk = esc(&pk), pd = esc(&pd),
+    );
+    let nav = nav_for("seo");
+    Ok(render_panel(&PanelPage {
+        title: "SEO Settings", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
+        rtl: false, base_color: &color, csrf: &csrf,
+        flash_success: session.get::<String>("success").as_deref(),
+        flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
+    }))
+}
+
+pub async fn seo_update(session: Session, site: Section<Site>, request: Request) -> laravel::Result<Response> {
+    if let Err(r) = require_admin(&session, &site).await { return Ok(r); }
+    let lid = default_lang_id().await;
+    let f = request.parse::<HashMap<String, String>>().unwrap_or_default();
+    let hk = f.get("home_meta_keywords").map(|s| s.trim()).unwrap_or("");
+    let hd = f.get("home_meta_description").map(|s| s.trim()).unwrap_or("");
+    let pk = f.get("pricing_meta_keywords").map(|s| s.trim()).unwrap_or("");
+    let pd = f.get("pricing_meta_description").map(|s| s.trim()).unwrap_or("");
+    let exists = db::query!("SELECT COUNT(*) FROM seos WHERE language_id = {lid}")
+        .scalar::<i64>().await?.unwrap_or(0);
+    if exists > 0 {
+        db::query!(
+            "UPDATE seos SET home_meta_keywords = {hk}, home_meta_description = {hd}, \
+             pricing_meta_keywords = {pk}, pricing_meta_description = {pd} WHERE language_id = {lid}"
+        ).update().await?;
+    } else {
+        db::query!(
+            "INSERT INTO seos (language_id, home_meta_keywords, home_meta_description, pricing_meta_keywords, pricing_meta_description) \
+             VALUES ({lid}, {hk}, {hd}, {pk}, {pd})"
+        ).insert().await?;
+    }
+    session.flash("success", "SEO settings saved.");
+    Ok(Redirect::to("/admin/seo").into_response())
+}
+
+pub async fn popups_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
+    let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
+    let (brand, color) = brand_info().await;
+    let csrf = session.token();
+    let rows = db::query!("SELECT id, name, type AS popup_type, status, delay FROM popups ORDER BY id DESC LIMIT 100")
+        .select_as::<PopupListRow>().await?;
+    let mut html = String::new();
+    for p in &rows {
+        html.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}ms</td><td>{}</td>\
+             <td><form method=\"post\" action=\"/admin/popups/{}/toggle\" style=\"display:inline\">\
+             <input type=\"hidden\" name=\"_token\" value=\"{}\">\
+             <button class=\"btn btn-outline\" type=\"submit\">Toggle</button></form></td></tr>",
+            p.id,
+            esc(&p.name.clone().unwrap_or_default()),
+            p.popup_type,
+            p.delay,
+            if p.status == 1 { "<span class=\"badge badge-ok\">Active</span>" } else { "<span class=\"badge badge-warn\">Inactive</span>" },
+            p.id,
+            esc(&csrf),
+        ));
+    }
+    if html.is_empty() { html.push_str("<tr><td colspan=\"6\">No popups found.</td></tr>"); }
+    let body = format!(
+        "<div class=\"card\"><table><thead><tr><th>#</th><th>Name</th><th>Type</th><th>Delay</th><th>Status</th><th>Action</th></tr></thead><tbody>{}</tbody></table></div>",
+        html
+    );
+    let nav = nav_for("popups");
+    Ok(render_panel(&PanelPage {
+        title: "Announcement Popups", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
+        rtl: false, base_color: &color, csrf: &csrf,
+        flash_success: session.get::<String>("success").as_deref(),
+        flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
+    }))
+}
+
+pub async fn popup_toggle(session: Session, site: Section<Site>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    if let Err(r) = require_admin(&session, &site).await { return Ok(r); }
+    db::query!("UPDATE popups SET status = IF(status = 1, 0, 1) WHERE id = {id}")
+        .update().await?;
+    session.flash("success", "Popup status toggled.");
+    Ok(Redirect::to("/admin/popups").into_response())
 }
 
 #[cfg(test)]
