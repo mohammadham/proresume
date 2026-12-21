@@ -10,7 +10,7 @@ export function Recaptcha({ siteKey }) {
     let cancelled = false;
     const render = () => {
       if (cancelled || !ref.current || ref.current.dataset.rendered) return;
-      if (!window.grecaptcha || !window.grecaptcha.render) return;
+      if (!window.grecaptcha || typeof window.grecaptcha.render !== 'function') return;
       try {
         window.grecaptcha.render(ref.current, { sitekey: siteKey });
         ref.current.dataset.rendered = '1';
@@ -18,22 +18,25 @@ export function Recaptcha({ siteKey }) {
         /* widget already rendered */
       }
     };
-    if (window.grecaptcha && window.grecaptcha.render) {
+    if (window.grecaptcha && typeof window.grecaptcha.render === 'function') {
       render();
-    } else {
-      window.__recaptchaOnload = render;
-      let s = document.querySelector('script[data-recaptcha]');
-      if (!s) {
-        s = document.createElement('script');
-        s.src = 'https://www.google.com/recaptcha/api.js?onload=__recaptchaOnload&render=explicit';
-        s.async = true;
-        s.defer = true;
-        s.dataset.recaptcha = '1';
-        document.head.appendChild(s);
-      }
-      s.addEventListener('load', render);
+      return () => { cancelled = true; };
     }
-    return () => { cancelled = true; };
+    window.__recaptchaOnload = render;
+    let script = document.querySelector('script[data-recaptcha]');
+    if (!script) {
+      script = document.createElement('script');
+      script.src = 'https://www.google.com/recaptcha/api.js?onload=__recaptchaOnload&render=explicit';
+      script.async = true;
+      script.defer = true;
+      script.dataset.recaptcha = '1';
+      document.head.appendChild(script);
+    }
+    script.addEventListener('load', render);
+    return () => {
+      cancelled = true;
+      script.removeEventListener('load', render);
+    };
   }, [siteKey]);
 
   return <div ref={ref} />;

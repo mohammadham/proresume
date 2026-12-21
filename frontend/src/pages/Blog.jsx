@@ -100,13 +100,18 @@ export function BlogDetails() {
 
   // disqus comments live only on the blog-details page, exactly like the blade template
   const disqus = (page && page.disqus) || {};
+  const disqusEnabled = Boolean(disqus.enabled && disqus.shortname);
+  const disqusShortname = disqus.shortname || '';
   useEffect(() => {
-    if (!page || !disqus.enabled || !disqus.shortname) return;
+    if (!disqusEnabled) return undefined;
+    document.querySelectorAll('script[data-disqus]').forEach((el) => el.remove());
     const s = document.createElement('script');
-    s.src = `https://${disqus.shortname}.disqus.com/embed.js`;
+    s.src = `https://${disqusShortname}.disqus.com/embed.js`;
     s.setAttribute('data-timestamp', String(+new Date()));
+    s.dataset.disqus = '1';
     (document.head || document.body).appendChild(s);
-  }, [page, disqus.enabled]);
+    return () => s.remove();
+  }, [disqusEnabled, disqusShortname]);
 
   if (!page) return <Layout title="Blog Details" breadcrumbTitle="Blog Details"><div style={{ minHeight: '60vh' }} /></Layout>;
 

@@ -61,6 +61,10 @@ export function Register() {
         } else if (d.next) {
           window.location.href = d.next;
         }
+      })
+      .catch(() => {
+        setSubmitting(false);
+        window.toastr && window.toastr.error(t('Something went wrong'));
       });
   }
 
@@ -170,12 +174,12 @@ export function Login() {
       method: 'POST',
       body: fd,
       credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': getCsrf() },
+      headers: csrfHeader(),
     })
       .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
       .then(({ ok, data: d }) => {
         if (ok && d && d.ok) {
-          window.location.href = routeUrl('/');
+          window.location.href = d.redirect || routeUrl('/');
           return;
         }
         if (d && (d.message || d.errors)) {
@@ -184,11 +188,6 @@ export function Login() {
         }
       })
       .catch(() => window.toastr && window.toastr.error(t('Credentials Does not Match')));
-  }
-
-  function getCsrf() {
-    const m = document.querySelector('meta[name="csrf-token"]');
-    return m ? m.getAttribute('content') : '';
   }
 
   return (

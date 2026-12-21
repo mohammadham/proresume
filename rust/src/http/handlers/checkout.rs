@@ -119,12 +119,6 @@ struct CouponLimitRow {
     total_uses: Option<String>,
 }
 
-/// `uniqidReal(n)`: n random alphanumeric characters (PHP helper).
-/// Uses the operating system's secure random source.
-fn uniqid_real(len: usize) -> String {
-    laravel::str::random(len)
-}
-
 /// Convert a `d-m-Y` checkout date into the `Y-m-d` MariaDB DATE value.
 fn dmy_to_ymd(raw: &str) -> Option<String> {
     let parts: Vec<&str> = raw.trim().split('-').collect();
@@ -275,7 +269,7 @@ pub(crate) async fn store(args: StoreArgs) -> laravel::Result<i64> {
             let state = args.state.clone();
             let country = args.country.clone();
             let zip_code = args.zip_code.clone();
-            let token = uniqid_real(32);
+            let token = laravel::str::random(32);
             let new_id = db::query!(
                 "INSERT INTO users (first_name, last_name, email, phone, username, password, status, address, city, state, country, zip_code, verification_link, created_at, updated_at) VALUES ({first_name}, {last_name}, {email}, {phone}, {username}, {password_hash}, {status}, {address}, {city}, {state}, {country}, {zip_code}, {token}, NOW(), NOW())"
             )
@@ -323,7 +317,6 @@ pub(crate) async fn store(args: StoreArgs) -> laravel::Result<i64> {
             let currency_symbol = args.currency_symbol.clone();
             let payment_method = args.payment_method.clone();
             let transaction_id = args.transaction_id.clone();
-            let status = args.status;
             let is_trial = args.is_trial;
             let trial_days = args.trial_days;
             let receipt = args.receipt.clone();
@@ -518,7 +511,8 @@ pub async fn membership_checkout(
         }
     }
     if !errors.is_empty() {
-        return Ok(Json(json!({"errors": errors}))
+        let message = helpers::validation_summary(&errors);
+        return Ok(Json(json!({"message": message, "errors": errors}))
             .into_response()
             .with_status(StatusCode::UNPROCESSABLE_ENTITY));
     }
@@ -579,9 +573,10 @@ pub async fn membership_checkout(
         (((package.price - coupon_amount).max(0.0)) * 100.0).round() / 100.0
     };
     if price > 0.0 && payment_method.is_empty() {
-        let mut err = Map::new();
-        push_error(&mut err, "payment_method", "The payment method field is required when price is not 0.");
-        return Ok(Json(json!({"errors": err}))
+        let mut errors = Map::new();
+        push_error(&mut errors, "payment_method", "The payment method field is required when price is not 0.");
+        let message = helpers::validation_summary(&errors);
+        return Ok(Json(json!({"message": message, "errors": errors}))
             .into_response()
             .with_status(StatusCode::UNPROCESSABLE_ENTITY));
     }
@@ -592,6 +587,7 @@ pub async fn membership_checkout(
     .select_one_as::<TitleRow>()
     .await?
     .and_then(|r| r.website_title);
+    let website_title = bs_title.unwrap_or_else(|| username.clone());
     let settings_json = serde_json::to_string(&be).unwrap_or_else(|_| "{}".to_string());
     let currency = be.base_currency_text.clone().unwrap_or_else(|| "USD".to_string());
     let currency_symbol = be
@@ -609,7 +605,7 @@ pub async fn membership_checkout(
     let password_hash = laravel::hash::make(&password).await?.as_str().to_string();
 
     if package_type == "trial" {
-        let transaction_id = uniqid_real(8);
+        let transaction_id = laravel::str::random(8);
         store(StoreArgs {
             first_name: first_name.clone(),
             last_name: last_name.clone(),
@@ -638,7 +634,7 @@ pub async fn membership_checkout(
             settings_json: settings_json.clone(),
             currency: currency.clone(),
             currency_symbol: currency_symbol.clone(),
-            website_title: bs_title.clone().unwrap_or_else(|| username.clone()),
+            website_title: website_title.clone(),
             coupon: coupon_code.clone(),
             coupon_amount,
             language_id: lid,
@@ -663,7 +659,7 @@ pub async fn membership_checkout(
                 expire_date: expire_ymd.as_deref(),
                 currency: &currency,
                 currency_position: &be.base_currency_text_position,
-                website_title: bs_title.as_deref().unwrap_or(&username),
+                website_title: &website_title,
                 order_id: &transaction_id,
             },
         )
@@ -673,7 +669,7 @@ pub async fn membership_checkout(
     }
 
     if price == 0.0 {
-        let transaction_id = uniqid_real(8);
+        let transaction_id = laravel::str::random(8);
         store(StoreArgs {
             first_name: first_name.clone(),
             last_name: last_name.clone(),
@@ -702,7 +698,7 @@ pub async fn membership_checkout(
             settings_json: settings_json.clone(),
             currency: currency.clone(),
             currency_symbol: currency_symbol.clone(),
-            website_title: bs_title.clone().unwrap_or_else(|| username.clone()),
+            website_title: website_title.clone(),
             coupon: coupon_code.clone(),
             coupon_amount,
             language_id: lid,
@@ -727,7 +723,7 @@ pub async fn membership_checkout(
                 expire_date: expire_ymd.as_deref(),
                 currency: &currency,
                 currency_position: &be.base_currency_text_position,
-                website_title: bs_title.as_deref().unwrap_or(&username),
+                website_title: &website_title,
                 order_id: &transaction_id,
             },
         )
@@ -736,9 +732,8 @@ pub async fn membership_checkout(
         return Ok(Json(json!({"redirect": format!("{}/success", base)})).into_response());
     }
 
-    let offline_name = payment_method.clone();
     let offline = db::query!(
-        "SELECT COUNT(*) FROM offline_gateways WHERE name = {offline_name}"
+        "SELECT COUNT(*) FROM offline_gateways WHERE name = {payment_method}"
     )
     .scalar::<i64>()
     .await?
@@ -763,7 +758,7 @@ pub async fn membership_checkout(
             tokio::fs::write(dir.join(&filename), bytes).await?;
             receipt_name = Some(filename);
         }
-        let transaction_id = uniqid_real(8);
+        let transaction_id = laravel::str::random(8);
         store(StoreArgs {
             first_name: first_name.clone(),
             last_name: last_name.clone(),
@@ -792,7 +787,7 @@ pub async fn membership_checkout(
             settings_json: settings_json.clone(),
             currency: currency.clone(),
             currency_symbol: currency_symbol.clone(),
-            website_title: bs_title.clone().unwrap_or_else(|| username.clone()),
+            website_title: website_title.clone(),
             coupon: coupon_code.clone(),
             coupon_amount,
             language_id: lid,
@@ -831,11 +826,10 @@ pub async fn membership_checkout(
         "settings_json": settings_json,
         "currency": currency,
         "currency_symbol": currency_symbol,
-        "website_title": bs_title.unwrap_or_else(|| username.clone()),
+        "website_title": website_title,
         "package_type": package_type,
         "mode": "online",
         "status": 1,
-        "receipt_name": Value::Null,
         "language_id": lid,
         "site_url": base.clone(),
     });
@@ -990,7 +984,7 @@ pub async fn login(session: Session, site: Section<Site>, request: Request) -> l
         session.put("user_id", uid);
         let redirect = session
             .get::<String>("link")
-            .unwrap_or_else(|| format!("{}/user/dashboard", site.base_url()));
+            .unwrap_or_else(|| format!("{}/", site.base_url()));
         session.forget("link");
         return Ok(Json(json!({
             "ok": true,

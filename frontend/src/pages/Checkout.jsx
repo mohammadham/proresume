@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, routeUrl, getCookie, csrfHeader } from '../api';
+import { api, routeUrl, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 
@@ -109,7 +109,7 @@ export function Checkout() {
     if ((page.offline_names || []).indexOf(method) !== -1) {
       const fd = new FormData();
       fd.append('name', method);
-      fetch(page.instructions_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': getCsrf() } })
+      fetch(page.instructions_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() })
         .then((r) => r.json())
         .then((d) => {
           setInstructions(d);
@@ -141,7 +141,7 @@ export function Checkout() {
           return;
         }
         fd.set('stripeToken', result.token.id);
-        fetch(page.submit_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': getCsrf() } }).then(afterSend);
+        fetch(page.submit_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() }).then(afterSend);
       });
     } else if (selectedMethod === 'Authorize.net') {
       if (!window.Accept) return;
@@ -168,16 +168,11 @@ export function Checkout() {
         }
         fd.set('opaqueDataDescriptor', response.opaqueData.dataDescriptor);
         fd.set('opaqueDataValue', response.opaqueData.dataValue);
-        fetch(page.submit_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': getCsrf() } }).then(afterSend);
+        fetch(page.submit_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() }).then(afterSend);
       });
     } else {
-      fetch(page.submit_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-CSRF-TOKEN': getCsrf() } }).then(afterSend);
+      fetch(page.submit_url, { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() }).then(afterSend);
     }
-  }
-
-  function getCsrf() {
-    const m = document.querySelector('meta[name="csrf-token"]');
-    return m ? m.getAttribute('content') : '';
   }
 
   const err = (field) => errors[field] && <span className="error"><strong>{errors[field][0]}</strong></span>;

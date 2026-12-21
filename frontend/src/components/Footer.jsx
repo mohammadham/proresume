@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api, absoluteUrl, routeUrl } from '../api';const csrfHeader = () => {  const meta = document.querySelector('meta[name="csrf-token"]');  if (meta && meta.getAttribute('content')) {    return { 'X-CSRF-TOKEN': meta.getAttribute('content'), 'X-Requested-With': 'XMLHttpRequest' };  }  const ck = document.cookie.match(new RegExp('(?:^|; )' + 'XSRF-TOKEN' + '=([^;]*)'));  const tok = ck ? decodeURIComponent(String(ck[1]).replace(/\+/g, ' ')) : '';  return { 'X-CSRF-TOKEN': tok, 'X-Requested-With': 'XMLHttpRequest' };};
+import { api, absoluteUrl, csrfHeader, routeUrl } from '../api';
 import { toast } from '../utils';
 import { useBootstrap } from '../store-hooks';
 

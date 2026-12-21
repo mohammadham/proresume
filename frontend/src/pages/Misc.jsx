@@ -30,11 +30,15 @@ export function Contact() {
         setSending(false);
         if (d.errors) {
           const first = Object.values(d.errors)[0];
-          window.toastr && window.toastr.error(Array.isArray(first) ? first[0] : first);
+          window.toastr && window.toastr.error(d.message || (Array.isArray(first) ? first[0] : first));
         } else {
           window.toastr && window.toastr.success(d.message);
           e.target.reset();
         }
+      })
+      .catch(() => {
+        setSending(false);
+        window.toastr && window.toastr.error(t('Message could not be sent. Please try again later.'));
       });
   }
 

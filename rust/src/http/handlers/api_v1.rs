@@ -15,7 +15,6 @@ use crate::support::rows::*;
 #[derive(Debug, Serialize, db::FromRow)]
 struct LoginUserRow {
     id: i64,
-    email: Option<String>,
     password: Option<String>,
     status: i64,
 }
@@ -71,6 +70,28 @@ fn json_resp(status: StatusCode, value: Value) -> Response {
 
 fn unauthenticated() -> Response {
     json_resp(StatusCode::UNAUTHORIZED, json!({"message": "Unauthenticated."}))
+}
+
+fn validation_error(errors: Map<String, Value>) -> Response {
+    let first = errors
+        .values()
+        .next()
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or("The given data was invalid.")
+        .to_string();
+    json_resp(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"message": first, "errors": errors}),
+    )
+}
+
+fn provider_not_found(provider_id: i64) -> Response {
+    json_resp(
+        StatusCode::NOT_FOUND,
+        json!({"message": format!("No query results for model [App\\Models\\User] {}", provider_id)}),
+    )
 }
 
 fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<String>) {
@@ -228,7 +249,7 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     let password = input.password.clone().unwrap_or_default();
     let confirmation = input.password_confirmation.clone().unwrap_or_default();
     let phone_raw = input.phone.clone().unwrap_or_default().trim().to_string();
-    let phone: Option<String> = if phone_raw.is_empty() { None } else { Some(phone_raw.clone()) };
+    let phone: Option<String> = (!phone_raw.is_empty()).then(|| phone_raw.clone());
 
     let mut errors = Map::new();
     if name.is_empty() {
@@ -324,7 +345,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
     }
 
     let user = db::query!(
-        "SELECT id, email, password, status FROM users WHERE email = {login} OR phone = {login} LIMIT 1"
+        "SELECT id, password, status FROM users WHERE email = {login} OR phone = {login} LIMIT 1"
     )
     .select_one_as::<LoginUserRow>()
     .await?;
@@ -524,10 +545,9 @@ fn is_ymd(value: &str) -> bool {
     let month: u32 = value[5..7].parse().unwrap_or(0);
     let day: u32 = value[8..10].parse().unwrap_or(0);
     let year: i32 = value[0..4].parse().unwrap_or(0);
-    if year < 1900 || year > 9999 || !(1..=12).contains(&month) || day == 0 || day > 31 {
+        if year < 1900 || year > 9999 || !(1..=12).contains(&month) || day == 0 || day > 31 {
         return false;
     }
-    // Check real calendar date with MariaDB.
     true
 }
 
@@ -561,10 +581,7 @@ pub async fn appointment_slots(
     Query(query): Query<SlotsQuery>,
 ) -> laravel::Result<Response> {
     let Some(provider) = provider_by_id(provider_id).await? else {
-        return Ok(json_resp(
-            StatusCode::NOT_FOUND,
-            json!({"message": format!("No query results for model [App\\Models\\User] {}", provider_id)}),
-        ));
+        return Ok(provider_not_found(provider_id));
     };
     let date = query.date.clone().unwrap_or_default().trim().to_string();
     let mut errors = Map::new();
@@ -574,18 +591,7 @@ pub async fn appointment_slots(
         push_error(&mut errors, "date", "The date does not match the format Y-m-d.");
     }
     if !errors.is_empty() {
-        let first = errors
-            .values()
-            .next()
-            .and_then(|v| v.as_array())
-            .and_then(|a| a.first())
-            .and_then(|v| v.as_str())
-            .unwrap_or("The given data was invalid.")
-            .to_string();
-        return Ok(json_resp(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"message": first, "errors": errors}),
-        ));
+        return Ok(validation_error(errors));
     }
     let Some(day) = weekday_for(&date).await? else {
         return Ok(json_resp(
@@ -730,25 +736,11 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
         }
     }
     if !errors.is_empty() {
-        let first = errors
-            .values()
-            .next()
-            .and_then(|v| v.as_array())
-            .and_then(|a| a.first())
-            .and_then(|v| v.as_str())
-            .unwrap_or("The given data was invalid.")
-            .to_string();
-        return Ok(json_resp(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"message": first, "errors": errors}),
-        ));
+        return Ok(validation_error(errors));
     }
     let provider_id = provider_id.unwrap_or(-1);
     let Some(_provider) = provider_by_id(provider_id).await? else {
-        return Ok(json_resp(
-            StatusCode::NOT_FOUND,
-            json!({"message": format!("No query results for model [App\\Models\\User] {}", provider_id)}),
-        ));
+        return Ok(provider_not_found(provider_id));
     };
     let Some(weekday) = weekday_for(&booking_date).await? else {
         return Ok(json_resp(

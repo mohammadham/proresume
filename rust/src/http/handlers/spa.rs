@@ -8,6 +8,15 @@ use serde_json::json;
 
 use crate::config::site::Site;
 
+fn escape_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 #[derive(Debug, Serialize, db::FromRow)]
 struct SpaSettingRow {
     website_title: Option<String>,
@@ -64,88 +73,73 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
     .select_one_as::<SpaSettingRow>()
     .await?;
 
-    let mut head = String::from(
-        "<meta name=\"csrf-token\" content=\"",
+    let base_attr = escape_attr(&base);
+    let mut head = format!(
+        "<meta name=\"csrf-token\" content=\"{}\"><script>window.__SITEBASE__ = {};</script>",
+        escape_attr(&session.token()),
+        json!(base)
     );
-    head.push_str(&session.token());
-    head.push_str("\"><script>window.__SITEBASE__ = \"__SITEBASE__\";</script>");
     if let Some(bs) = &bs {
-        let favicon = bs.favicon.clone().unwrap_or_default();
-        let base_color = bs.base_color.clone().unwrap_or_default();
+        let favicon = escape_attr(&bs.favicon.clone().unwrap_or_default());
+        let base_color = escape_attr(&bs.base_color.clone().unwrap_or_default());
         head.push_str(&format!(
             "<link rel=\"shortcut icon\" href=\"{}/assets/front/img/{}\" type=\"image/png\">",
-            base, favicon
+            base_attr, favicon
         ));
-        head.push_str(&format!(
-            "<link rel=\"stylesheet\" href=\"{}/assets/front/css/plugin.min.css\">",
-            base
-        ));
-        head.push_str(&format!(
-            "<link rel=\"stylesheet\" href=\"{}/assets/front/css/default.css\">",
-            base
-        ));
-        head.push_str(&format!(
-            "<link rel=\"stylesheet\" href=\"{}/assets/front/css/style.css\">",
-            base
-        ));
+        for css in ["plugin.min.css", "default.css", "style.css"] {
+            head.push_str(&format!(
+                "<link rel=\"stylesheet\" href=\"{}/assets/front/css/{}\">",
+                base_attr, css
+            ));
+        }
         head.push_str(&format!(
             "<link href=\"{}/assets/front/css/style-base-color.php?color={}\" rel=\"stylesheet\">",
-            base, base_color
+            base_attr, base_color
         ));
     }
     if rtl == 1 {
         head.push_str(&format!(
             "<link rel=\"stylesheet\" href=\"{}/assets/front/css/rtl-style.css\">",
-            base
+            base_attr
         ));
     }
 
     let mut scripts = String::new();
-    scripts.push_str(&format!(
-        "<script src=\"{}/assets/front/js/vendor/modernizr-3.6.0.min.js\"></script>",
-        base
-    ));
-    scripts.push_str(&format!(
-        "<script src=\"{}/assets/front/js/vendor/jquery-3.4.1.min.js\"></script>",
-        base
-    ));
-    scripts.push_str(&format!(
-        "<script src=\"{}/assets/front/js/plugin.min.js\"></script>",
-        base
-    ));
+    for js in [
+        "vendor/modernizr-3.6.0.min.js",
+        "vendor/jquery-3.4.1.min.js",
+        "plugin.min.js",
+    ] {
+        scripts.push_str(&format!(
+            "<script src=\"{}/assets/front/js/{}\"></script>",
+            base_attr, js
+        ));
+    }
     scripts.push_str(&format!(
         "<script>\"use strict\"; var rtl = {}; var mainurl = {}; var vap_pub_key = {};</script>",
         rtl,
         json!(base),
         json!(site.vapid_public_key)
     ));
-    scripts.push_str(&format!(
-        "<script src=\"{}/assets/front/js/enable-push.js\"></script>",
-        base
-    ));
-    scripts.push_str(&format!(
-        "<script src=\"{}/assets/front/js/main.js\"></script>",
-        base
-    ));
+    for js in ["enable-push.js", "main.js"] {
+        scripts.push_str(&format!(
+            "<script src=\"{}/assets/front/js/{}\"></script>",
+            base_attr, js
+        ));
+    }
 
     html = html.replace("</head>", &format!("{}</head>", head));
     html = html.replace("</body>", &format!("{}</body>", scripts));
-    html = html.replace("\"__SITEBASE__\"", &json!(base).to_string());
-    html = html.replace("/REACTBASE/", &format!("{}/react/", base));
-    let title = bs
-        .as_ref()
-        .and_then(|b| b.website_title.clone())
-        .unwrap_or_default()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
+    html = html.replace("/REACTBASE/", &format!("{}/react/", base_attr));
+    let title = escape_attr(
+        &bs.as_ref()
+            .and_then(|b| b.website_title.clone())
+            .unwrap_or_default(),
+    );
     html = html.replace("__SITE_TITLE__", &title);
 
     Ok((
-        [(
-            laravel::axum::http::header::CONTENT_TYPE,
-            "text/html; charset=utf-8",
-        )],
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
         html,
     )
         .into_response())

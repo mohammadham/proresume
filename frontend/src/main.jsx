@@ -67,7 +67,7 @@ fetch(api('/api/front/bootstrap'), { credentials: 'same-origin' })
     document.getElementById('root').dataset.appReady = '';
 
     const FL = d.flash;
-    if (FL) {
+    if (FL && (FL.success || FL.error || FL.warning || FL.login_err)) {
       const show = () => {
         if (!window.toastr) return;
         if (FL.success) window.toastr.success(FL.success);
