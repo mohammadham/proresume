@@ -12,6 +12,7 @@ use crate::config::site::Site;
 use crate::http::handlers::misc;
 use crate::support::helpers;
 use crate::support::i18n;
+use crate::support::mail;
 use crate::support::rows::LanguageRow;
 
 fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<String>) {
@@ -194,6 +195,9 @@ pub(crate) struct StoreArgs {
     website_title: String,
     coupon: Option<String>,
     coupon_amount: f64,
+    language_id: i64,
+    site_url: String,
+    mode: String,
 }
 
 /// Rebuild StoreArgs from the checkout payload saved on the transaction.
@@ -235,7 +239,16 @@ pub(crate) fn store_args_from_payload(
         website_title: s("website_title").unwrap_or_default(),
         coupon: opt("coupon"),
         coupon_amount: p.get("coupon_amount").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        language_id: p.get("language_id").and_then(|v| v.as_i64()).unwrap_or(0),
+        site_url: s("site_url").unwrap_or_default(),
+        mode: s("mode").filter(|m| !m.is_empty()).unwrap_or_else(|| "online".to_string()),
     })
+}
+
+async fn send_invoice(invoice: &mail::InvoiceMail<'_>) {
+    if let Err(e) = mail::send_invoice_email(invoice).await {
+        tracing::warn!("invoice email failed: {}", e);
+    }
 }
 
 /// Mirror of CheckoutController@store: finds or creates the user and all of the
@@ -396,6 +409,22 @@ pub(crate) async fn store(args: StoreArgs) -> laravel::Result<i64> {
                 )
                 .insert()
                 .await?;
+            }
+
+            // Account verification email (MegaMailer with `email_verification`).
+            // A mail failure must not roll back a created account, like PHP.
+            if let Err(e) = mail::send_verification_email(
+                args.language_id,
+                &args.site_url,
+                &args.mode,
+                &email,
+                &first_name,
+                &token,
+                &website_title,
+            )
+            .await
+            {
+                tracing::warn!("verification email failed: {}", e);
             }
 
             new_id
@@ -612,8 +641,33 @@ pub async fn membership_checkout(
             website_title: bs_title.clone().unwrap_or_else(|| username.clone()),
             coupon: coupon_code.clone(),
             coupon_amount,
+            language_id: lid,
+            site_url: base.clone(),
+            mode: "online".to_string(),
         })
         .await?;
+        send_invoice(
+            &mail::InvoiceMail {
+                language_id: lid,
+                template_type: "registration_with_trial_package",
+                first_name: &first_name,
+                last_name: &last_name,
+                username: &username,
+                email: &email,
+                phone: &phone,
+                package_title: package.title.as_deref().unwrap_or(""),
+                package_price: package.price,
+                amount: 0.0,
+                payment_method: "Trial",
+                start_date: start_ymd.as_deref(),
+                expire_date: expire_ymd.as_deref(),
+                currency: &currency,
+                currency_position: &be.base_currency_text_position,
+                website_title: bs_title.as_deref().unwrap_or(&username),
+                order_id: &transaction_id,
+            },
+        )
+        .await;
         session.flash("success", trans(&lang, "successful payment"));
         return Ok(Json(json!({"redirect": format!("{}/membership/trial/success", base)})).into_response());
     }
@@ -651,8 +705,33 @@ pub async fn membership_checkout(
             website_title: bs_title.clone().unwrap_or_else(|| username.clone()),
             coupon: coupon_code.clone(),
             coupon_amount,
+            language_id: lid,
+            site_url: base.clone(),
+            mode: "online".to_string(),
         })
         .await?;
+        send_invoice(
+            &mail::InvoiceMail {
+                language_id: lid,
+                template_type: "registration_with_free_package",
+                first_name: &first_name,
+                last_name: &last_name,
+                username: &username,
+                email: &email,
+                phone: &phone,
+                package_title: package.title.as_deref().unwrap_or(""),
+                package_price: package.price,
+                amount: 0.0,
+                payment_method: "Free",
+                start_date: start_ymd.as_deref(),
+                expire_date: expire_ymd.as_deref(),
+                currency: &currency,
+                currency_position: &be.base_currency_text_position,
+                website_title: bs_title.as_deref().unwrap_or(&username),
+                order_id: &transaction_id,
+            },
+        )
+        .await;
         session.flash("success", trans(&lang, "successful payment"));
         return Ok(Json(json!({"redirect": format!("{}/success", base)})).into_response());
     }
@@ -716,6 +795,9 @@ pub async fn membership_checkout(
             website_title: bs_title.clone().unwrap_or_else(|| username.clone()),
             coupon: coupon_code.clone(),
             coupon_amount,
+            language_id: lid,
+            site_url: base.clone(),
+            mode: "offline".to_string(),
         })
         .await?;
         return Ok(Json(json!({"redirect": format!("{}/membership/offline/success", base)})).into_response());
@@ -754,6 +836,8 @@ pub async fn membership_checkout(
         "mode": "online",
         "status": 1,
         "receipt_name": Value::Null,
+        "language_id": lid,
+        "site_url": base.clone(),
     });
     if let Some(resp) = crate::http::handlers::gateways::checkout_online(
         &session,

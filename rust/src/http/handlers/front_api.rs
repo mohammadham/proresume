@@ -11,6 +11,7 @@ use crate::config::site::Site;
 use crate::http::handlers::misc;
 use crate::support::helpers;
 use crate::support::i18n;
+use crate::support::mail;
 use crate::support::rows::*;
 
 // ---------------------------------------------------------------------------
@@ -1209,7 +1210,17 @@ pub async fn contact_message(
             .into_response()
             .with_status(StatusCode::UNPROCESSABLE_ENTITY));
     }
-    // Mail transport is phase 3 of the port; the wrapper response matches PHP.
+    // Send the message to the site to_mail over SMTP (FrontendController@adminContactMessage).
+    if let Err(e) = mail::send_contact_message(st.lang.id, &name, &email, &subject, &message).await {
+        tracing::warn!("contact message email failed: {}", e);
+        let msg = tr(&st.lang, "Message could not be sent. Please try again later.");
+        session.flash("error", msg.clone());
+        let mut errors = Map::new();
+        push_error(&mut errors, "mail", msg.clone());
+        return Ok(Json(json!({"message": msg, "errors": errors}))
+            .into_response()
+            .with_status(StatusCode::UNPROCESSABLE_ENTITY));
+    }
     session.flash("success", tr(&st.lang, "Message sent successfully"));
     Ok(Json(json!({
         "ok": true,

@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use crate::config::site::Site;
 use crate::http::handlers::checkout;
+use crate::support::mail;
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -336,6 +337,37 @@ async fn grant_purchase(
         .and_then(|s| serde_json::from_str::<Value>(s).ok())
         .unwrap_or(Value::Null);
     let new_transaction_id = laravel::str::random(8);
+    // Values for the invoice email (built before `args` moves into store()).
+    let p_str = |key: &str| -> String {
+        payload
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let inv_first = p_str("first_name");
+    let inv_last = p_str("last_name");
+    let inv_username = p_str("username");
+    let inv_email = p_str("email");
+    let inv_phone = p_str("phone");
+    let inv_package_title = p_str("package_title");
+    let inv_payment_method = p_str("payment_method");
+    let inv_currency = p_str("currency");
+    let inv_website_title = p_str("website_title");
+    let inv_start = payload.get("start_date").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let inv_expire = payload.get("expire_date").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let inv_amount = payload.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let inv_package_price = payload.get("package_price").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let inv_language_id = payload.get("language_id").and_then(|v| v.as_i64()).unwrap_or(0);
+    let inv_currency_position = p_str("settings_json")
+        .parse::<Value>()
+        .ok()
+        .and_then(|v| {
+            v.get("base_currency_text_position")
+                .and_then(|p| p.as_str())
+                .map(|p| p.to_string())
+        })
+        .unwrap_or_else(|| "right".to_string());
     let Some(args) = checkout::store_args_from_payload(&payload, &new_transaction_id, details_json)
     else {
         session.flash(
@@ -351,6 +383,29 @@ async fn grant_purchase(
     db::query!("UPDATE transactions SET payload = NULL, updated_at = NOW() WHERE id = {tx_id}")
         .update()
         .await?;
+    // Membership confirmation email with the invoice PDF.
+    let invoice = mail::InvoiceMail {
+        language_id: inv_language_id,
+        template_type: "registration_with_premium_package",
+        first_name: &inv_first,
+        last_name: &inv_last,
+        username: &inv_username,
+        email: &inv_email,
+        phone: &inv_phone,
+        package_title: &inv_package_title,
+        package_price: inv_package_price,
+        amount: inv_amount,
+        payment_method: &inv_payment_method,
+        start_date: inv_start.as_deref(),
+        expire_date: inv_expire.as_deref(),
+        currency: &inv_currency,
+        currency_position: &inv_currency_position,
+        website_title: &inv_website_title,
+        order_id: &new_transaction_id,
+    };
+    if let Err(e) = mail::send_invoice_email(&invoice).await {
+        tracing::warn!("invoice email failed: {}", e);
+    }
     let lang = checkout::current_lang(session).await?;
     session.flash("success", checkout::trans(&lang, "successful payment"));
     for key in [
