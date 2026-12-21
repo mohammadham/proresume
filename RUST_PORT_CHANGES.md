@@ -1,5 +1,11 @@
 # گزارش تغییرات انتقال به Laravel Rust
 
+> ⚠️ **هشدار: بک‌اند Rust کامل نیست.** این پروژه یک پورت جزئی از نسخه PHP است. فقط بخش عمومی SPA، REST API v1، ورود وب، چک‌اوت عضویت (trial/رایگان/آفلاین + ۶ درگاه آنلاین ایرانی)، ایمیل‌های تأیید/فاکتور/تماس، تأیید ایمیل، اشتراک Web Push، ایناماد و reCAPTCHA پیاده شده‌اند.
+>
+> **پیاده‌نشده یا ناقص:** پنل ادمین (۴۱ کنترلر، ۱۰۷ ویو Blade)، پنل کاربر (۴۰ کنترلر، ۲۱۰ ویو) و درگاه‌های پرداخت کاربر (۲۵ کنترلر)، ۱۹ درگاه آنلاین دیگر از ۲۵ درگاه (استرایپ، پی‌پال و ...)، refund/void/inquiry شش درگاه پیاده‌شده، میکروسایت‌ها (۱۲ قالب)، بازیابی رمز و فرم ثبت‌نام وب، ایمیل‌های تمدید/انقضا/نوبت/دامنه و کران‌جاب‌ها، پیامک/واتساپ/تاوک. برای جزئیات به `docs/rust-port/GAP_ANALYSIS.md` و `docs/rust-port/PARITY.md` نگاه کنید.
+>
+> ادعاهای بخش‌های قدیمی («کاملاً یکسان» و «همه ۲۲ اندپوینت») در بخش ۳ و ۱۵ با واقعیت تنظیم شده‌اند.
+
 این فایل فقط **اضافه‌شدنی** است. هر تغییر در انتهای لیست ثبت می‌شود و فایل اصلی Laravel PHP تغییر نمی‌کند.
 
 ---
@@ -16,11 +22,11 @@
 - فایل `rust/.env` برای اتصال به MariaDB (`mariadb://root@127.0.0.1:3306/proresume`)، نشست کوکی و کش فایل تنظیم شد.
 
 ## ۳. بک‌اند عمومی SPA (`/api/front/*`) و هم‌ارزی JSON
-- همه ۲۲ اندپوینت `/api/front/*` در `rust/src/http/handlers/front_api.rs` پیاده شد (به‌علاوه `GET /changelanguage/{lang}`).
+- ۲۲ مسیر `/api/front/*` مطابق `routes/react_front.php` در `rust/src/routes/web.rs` ثبت شده‌اند (شمارش دقیق: PHP ۲۲ مسیر، Rust ۲۲ مسیر؛ ۱۵ GET و ۷ POST). فهرست دقیق: `GET /bootstrap`، `GET /home`، `GET /pricing`، `GET /register/{status}/{id}`، `POST /register`، `GET /check-username/{username}`، `GET /checkout-summary`، `POST /membership-checkout`، `POST /coupon`، `POST /payment-instructions`، `GET /blogs`، `GET /blogs/{slug}/{id}`، `GET /contact`، `POST /contact-message`، `POST /subscribe`، `GET /faqs`، `GET /templates`، `GET /cv-templates`، `GET /vcards`، `GET /users`، `GET /pages/{slug}`، `POST /flash-clear` (هندلرها در `front_api.rs` و `checkout.rs`، به‌علاوه `GET /changelanguage/{lang}`). **توجه:** برابر بودن method/path این ۲۲ مسیر به معنای کامل بودن رفتارشان نیست؛ مثلاً `membership-checkout` فقط ۶ درگاه آنلاین از ۲۵ درگاه را پشتیبانی می‌کند و بقیه ۴۲۲ می‌گیرند.
 - سرو فایل‌های SPA از `rust/public/react` (بیلد با base `/react/`) و دارایی‌های قالب از `../public/assets` (فقط خواندن) در `assets.rs`؛ فایل‌های `.php` زیر assets (مثل `style-base-color.php`) بدون اجرای PHP به CSS تبدیل می‌شوند.
 - `replaceBaseUrl` مثل PHP عملاً متن را بدون تغییر برمی‌گرداند.
 - رفع اختلاف یک‌روزه تاریخ بلاگ‌ها: تایم‌زون سشن اتصال sqlx با `SET time_zone = 'SYSTEM'` روی هر اتصال جدید (در `rust/src/config/database.rs` با `ConnectionConfig::initialize`) با PDO هم‌سان شد.
-- نتیجه مقایسه زنده با PHP روی ۱۲ اندپوینت GET: `home`, `pricing`, `blogs`, `contact`, `faqs`, `templates`, `cv-templates`, `vcards`, `users`, `pages/about-us`, `register/regular/10` **کاملاً یکسان**؛ `bootstrap` فقط در مقدار `csrf` متفاوت است (ذاتاً برای هر نشست متفاوت است).
+- نتیجه مقایسه زنده با PHP با اسکریپت `compare.js` روی ۱۲ درخواست: ۱۱ اندپوینت داده‌ای GET (`home`, `pricing`, `blogs`, `contact`, `faqs`, `templates`, `cv-templates`, `vcards`, `users`, `pages/about-us`, `register/regular/10`) در آن اجرا خروجی JSON برابر با PHP داشتند و `bootstrap` فقط در مقدار `csrf` متفاوت بود. این یک تست لحظه‌ای روی داده‌های فعلی دیتابیس است، نه ادعای «کاملاً یکسان» برای همه ۲۲ اندپوینت یا همه ورودی‌ها؛ ۱۰ اندپوینت دیگر (از جمله همه POSTها، `checkout-summary`، `blogs/{slug}/{id}`، `register/{status}/{id}`، `check-username` و `flash-clear`) در این اسکریپت مقایسه نمی‌شوند و جداگانه یا رفتاری تست شده‌اند.
 
 ## ۴. فرانت‌اند React (SPA) و دارایی‌ها
 - بیلد `frontend/` با `npm run build` و کپی در `rust/public/react/` انجام شد؛ `spa.rs` علاوه بر `__SITEBASE__` و `__SITE_TITLE__`، جای‌نگهدار `/REACTBASE/` را با `{base}/react/` عوض می‌کند (مطابق `SpaController.php`).
@@ -204,3 +210,9 @@
 - اگر `is_smtp=0` باشد Rust خطا برمی‌گرداند (PHP به `mail()` محلی برمی‌گشت).
 - فاکتور PDF ساده و فقط ASCII است؛ فونت فارسی جاسازی نشده. ایمیل/فاکتور membership_extend و ایمیل‌های پنل کاربر/ادمین (نوبت، دامنه، انقضا، ...) هنوز پیاده نشده‌اند.
 - رگرسیون: `compare.js` همچنان ۱۱ اندپوینت `IDENTICAL` (bootstrap فقط `$.csrf`) و `GET /` سالم؛ لاگ Rust خطایی نداشت.
+
+## ۱۵. اصلاح ادعاهای مستندات (تنظیم با واقعیت)
+بازبینی مستندات نشان داد دو ادعا می‌تواند گمراه‌کننده باشد و اصلاح شد:
+- **«همه ۲۲ اندپوینت»:** شمارش دقیق: در `routes/react_front.php` گروه `/api/front` دقیقاً ۲۲ مسیر است (۱۵ GET و ۷ POST) و در `rust/src/routes/web.rs` هم دقیقاً همان ۲۲ مسیر با همان method/path ثبت شده است. فهرست کامل نام‌ها در بخش ۳ و در `PARITY.md` آمده. اما این برابری مسیرها به معنای کامل بودن رفتار نیست: `membership-checkout` فقط ۶ درگاه آنلاین از ۲۵ را دارد، validation ایمیل DNS ندارد و برخی خطاها/رفتارها با PHP فرق دارند.
+- **«کاملاً یکسان»:** تست `compare.js` فقط ۱۲ درخواست است: ۱۱ اندپوینت داده‌ای GET (`home`, `pricing`, `blogs`, `contact`, `faqs`, `templates`, `cv-templates`, `vcards`, `users`, `pages/about-us`, `register/regular/10`) و `bootstrap`. برابر بودن خروجی این ۱۱ مورد روی داده فعلی دیتابیس، ادعای یکسانی کامل برای همه ۲۲ اندپوینت یا همه ورودی‌ها نیست؛ ۱۰ اندپوینت دیگر در این اسکریپت نیستند.
+- **هشدار ابتدای سند:** در بالای `RUST_PORT_CHANGES.md` و `PARITY.md` بخش «بک‌اند Rust کامل نیست» اضافه شد تا بخش‌های پیاده‌نشده (پنل ادمین/کاربر، ۱۹ درگاه آنلاین دیگر، درگاه‌های کاربر، میکروسایت‌ها، بازیابی رمز، ایمیل‌های دیگر و کران‌جاب) پیش از هر ادعایی دیده شوند.

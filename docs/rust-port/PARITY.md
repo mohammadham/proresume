@@ -1,64 +1,59 @@
 # وضعیت هم‌ارزی پورت Rust با نسخه اصلی (app/ و resources/)
 
+> ## ⚠️ بک‌اند Rust کامل نیست
+> مرجع PHP `app/` حدود ۱۵۷ کنترلر (۳۶٬۵۰۰ خط) و `resources/` حدود ۴۰۶ ویو Blade دارد.
+> Rust فقط بخش عمومی SPA، REST API v1، ورود وب، چک‌اوت عضویت (trial/رایگان/آفلاین + ۶ درگاه ایرانی)، ایمیل‌های تأیید/فاکتور/تماس، تأیید ایمیل، اشتراک Web Push، ایناماد و reCAPTCHA را دارد.
+> **پیاده‌نشده:** پنل ادمین (۴۱ کنترلر، ۱۰۷ ویو)، پنل کاربر (۴۰ کنترلر، ۲۱۰ ویو)، درگاه‌های پرداخت کاربر (۲۵ کنترلر)، ۱۹ درگاه آنلاین دیگر، refund/void شش درگاه، میکروسایت‌ها (۲۱ ویو)، بازیابی رمز و فرم ثبت‌نام وب، ایمیل‌های تمدید/انقضا/نوبت/دامنه، کران‌جاب و پیامک/واتساپ/تاوک.
+> این سند بازنویسی شده تا فقط وضعیت واقعی و محدودیت‌ها را نشان دهد؛ تاریخچه تغییرات در `RUST_PORT_CHANGES.md` است.
+
 مرجع اصلی: `app/` (کنترلرها) و `resources/` (ویوها). نسخه PHP دست‌نخورده است. نسخه Rust در `rust/` روی `127.0.0.1:8010` اجرا می‌شود.
 
-## یکسان / پیاده‌شده
+## پیاده‌شده (با محدودیت‌های ذکرشده)
 
-| بخش | مرجع PHP | وضعیت در Rust |
+| بخش | مرجع PHP | وضعیت واقعی در Rust |
 | --- | --- | --- |
-| API عمومی SPA | `Front\FrontApiController` (`routes/react_front.php`) | ۲۲ اندپوینت + `changelanguage`؛ خروجی ۱۱ اندپوینت داده‌ای با PHP یکسان است (bootstrap فقط csrf متفاوت) |
+| API عمومی SPA | `Front\FrontApiController` (`routes/react_front.php`، ۲۲ مسیر `/api/front/*`) | ۲۲ مسیر با همان method/path در Rust ثبت شده (۱۵ GET + ۷ POST): `GET bootstrap, home, pricing, register/{status}/{id}, check-username/{username}, checkout-summary, blogs, blogs/{slug}/{id}, contact, faqs, templates, cv-templates, vcards, users, pages/{slug}` و `POST register, membership-checkout, coupon, payment-instructions, contact-message, subscribe, flash-clear`. **برابری کامل رفتار نیست:** در مقایسه زنده `compare.js` فقط ۱۱ اندپوینت داده‌ای GET روی داده فعلی برابر بودند و `bootstrap` فقط در `csrf` تفاوت داشت؛ ۱۰ اندپوینت دیگر در آن اسکریپت نیستند. `membership-checkout` فقط ۶ درگاه آنلاین از ۲۵ را دارد و بقیه ۴۲۲ می‌گیرند؛ validation ایمیل DNS ندارد. |
 | سرو SPA | `Front\SpaController` | `spa.rs`؛ جای‌نگهداری‌های `__SITEBASE__`، `__SITE_TITLE__`، `/REACTBASE/` و متاتگ CSRF |
 | دارایی‌ها | `public/assets` | سرو فقط‌خواندنی + تبدیل فایل‌های PHP رنگ CSS به CSS |
-| چک‌اوت عضویت | `Front\CheckoutController@checkout/store` | اعتبارسنجی کامل، کوپن، trial، رایگان، آفلاین با رسید (اعتبارسنجی MIME واقعی + آپلود سالم)؛ قیمت سمت سرور (مقاوم به دستکاری `price`)؛ ساخت کاربر و همه رکوردهای پیش‌فرض. تفاوت: تراکنش SQL ندارد |
-| درگاه‌های آنلاین ایرانی | `Payment\{ZarinPal,Zibal,IdPay,NextPay,PayIr,Mellat}Controller` | شش درگاه با کال‌بک امن (بدون CSRF)، قفل تراکنش `FOR UPDATE` و رد کال‌بک تکراری، verify سمت سرور با کنترل مبلغ، صدور عضویت از payload تراکنش (بدون وابستگی به سشن). تست زنده با ماک محلی. refund/void/ایمیل/فاکتور ندارد |
-| کوپن / راهنمای پرداخت | `Front\CheckoutController@coupon`، `FrontendController@paymentInstruction` | پیاده و تست‌شده |
-| ورود وب | `User\Auth\LoginController@login` | پیاده؛ قفل ۱۵ دقیقه‌ای، تأیید ایمیل، بن، شمارش تلاش، reCAPTCHA (بررسی وجود توکن)، `session.regenerate()` در ورود موفق |
-| REST API v1 | `API\AuthController`, `API\ProviderController`, `API\AppointmentController` | همه مسیرها، توکن سازگار Sanctum، اعتبارسنجی و پیام‌های فارسی؛ رزرو داخل تراکنش با `FOR UPDATE` (ضد رزرو دوگانه)، بررسی مالکیت دسته‌بندی، `contact_number` مشتری؛ تست جریان کامل |
+| چک‌اوت عضویت | `Front\CheckoutController@checkout/store` | اعتبارسنجی، کوپن، trial، رایگان، آفلاین با رسید؛ قیمت سمت سرور؛ ساخت کاربر و رکوردهای پیش‌فرض؛ تراکنش SQL ندارد. فقط ۶ درگاه آنلاین؛ ۱۹ درگاه دیگر ۴۲۲. |
+| درگاه‌های آنلاین ایرانی | `Payment\{ZarinPal,Zibal,IdPay,NextPay,PayIr,Mellat}Controller` | شش درگاه با کال‌بک بدون CSRF، قفل `FOR UPDATE` و رد کال‌بک تکراری، verify سمت سرور با کنترل مبلغ، صدور عضویت از payload تراکنش. refund/void/inquiry ندارد. تست با ماک محلی، نه درگاه واقعی. |
+| کوپن / راهنمای پرداخت | `Front\CheckoutController@coupon`, `FrontendController@paymentInstruction` | پیاده و با PHP مقایسه زنده شده (کوپن معتبر/نامعتبر؛ پاسخ متنی وب و JSON API) |
+| ورود وب | `User\Auth\LoginController@login` | پیاده؛ قفل ۱۵ دقیقه، بن، شمارش تلاش، `session.regenerate()`، reCAPTCHA واقعی با Google (`siteverify`) وقتی `is_recaptcha=1` |
+| تأیید ایمیل | `User\Auth\RegisterController@token` | لینک ارسال‌شده در ایمیل تأیید کار می‌کند: `/register/mode/{mode}/verify/{token}` و `/register/verify/{token}`؛ `email_verified=1`، ورود برای `online`. توکن نامعتبر به `/login` می‌رود (PHP پاسخ خالی ۲۰۰ می‌دهد). |
+| REST API v1 | `API\AuthController`, `API\ProviderController`, `API\AppointmentController` | همان مسیرهای `routes/api.php` (۱۰ مسیر `/v1/*` + `/api/user`)؛ توکن سازگار Sanctum؛ رزرو در تراکنش با `FOR UPDATE`، بررسی مالکیت دسته، `contact_number`. |
 | `/api/user` | `routes/api.php` | پیاده |
-| خبرنامه / تماس / ثبت‌نام مرحله ۱ | `FrontendController`, `FrontApiController` | پیاده (تماس بدون ارسال SMTP) |
-| ویوهای React عمومی | `resources/views/front/*` | صفحه‌های اصلی: خانه، قیمت‌ها، بلاگ و جزئیات، تماس، سوالات، صفحات پویا، پروفایل‌ها، قالب‌ها، کارت ویزیت، CV، ثبت‌نام، چک‌اوت، موفقیت، ورود |
+| خبرنامه / تماس | `FrontendController`, `FrontApiController` | ثبت خبرنامه؛ فرم تماس از طریق SMTP به `to_mail` ایمیل می‌فرستد و خطای SMTP را ۴۲۲ برمی‌گرداند |
+| اشتراک Web Push | `Front\PushController@store` | ثبت اشتراک در `guests`/`push_subscriptions`؛ ارسال نوتیفیکیشن و کران‌جاب نیست |
+| ایناماد | `EnamadController` | status/logo/verify/manual؛ تست verify با ماک |
+| ویوهای React عمومی | `resources/views/front/*` | صفحه‌های اصلی SPA: خانه، قیمت‌ها، بلاگ، تماس، سوالات، صفحات پویا، پروفایل‌ها، قالب‌ها، کارت ویزیت، CV، ثبت‌نام، چک‌اوت، موفقیت، ورود. UI با مرورگر مرور نشده و فقط بیلد/۲۰۰ بررسی شده. |
+| ایمیل SMTP | `MegaMailer`, `makeInvoice` | تأیید حساب، فاکتور عضویت (PDF پیوست) و پیام تماس؛ TLS/STARTTLS/SSL/plain؛ تست فقط با SMTP محلی بدون TLS؛ PDF فقط ASCII و بدون فونت فارسی. |
 
 ## پیاده‌نشده (باقی‌مانده)
 
 | بخش | مرجع PHP | توضیح |
 | --- | --- | --- |
-| بازیابی رمز و ایمیل‌های دیگر | `ForgotPasswordController`, `ResetPasswordController`, `CronJobController`, پنل کاربر/ادمین | ایمیل‌های تمدید/انقضا/نوبت/دامنه و ریست رمز پیاده نشده‌اند (زیرساخت SMTP آماده است) |
-| درگاه‌های پرداخت آنلاین و کال‌بک‌ها | `app/Http/Controllers/Payment/*`، `routes/payment_gateways.php` | ۶ درگاه ایرانی (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت) پیاده شد. ۱۹ درگاه دیگر (استرایپ، پی‌پال، ...) فعلاً پاسخ ۴۲۲ صریح می‌دهند. |
-| ایمیل و فاکتور | `MegaMailer`, `makeInvoice` | ارسال SMTP (TLS/STARTTLS/SSL/plain + AUTH LOGIN) برای تأیید حساب، فاکتور عضویت (PDF پیوست) و پیام تماس؛ قالب‌ها از `email_templates`؛ فاکتور PDF ساده ASCII. تست با SMTP محلی. سایر ایمیل‌ها (تمدید، پنل کاربر/ادمین) و تست TLS واقعی باقی است |
-| تأیید ایمیل/بازیابی رمز | `RegisterController@token`, `ForgotPasswordController`, `ResetPasswordController` | تأیید ایمیل با لینک ثبت‌نام و ارسال ایمیل تأیید پیاده شد؛ بازیابی رمز و ثبت‌نام وب با فرم هنوز نیست |
-| پنل کاربر (Blade) | `routes/web.php` گروه `/user/*` | داشبورد، پروفایل، تنظیمات، نمونه‌کارها، رزرو نوبت، درگاه‌های کاربر و ... |
-| پنل ادمین (Blade) | `routes/web.php` گروه `/admin/*` | مدیریت کاربران، پکیج‌ها، درگاه‌ها و ... |
-| میکروسایت‌ها | `FrontendController@userDetailView` و ویوهای `user/profile*` | ۱۲ قالب پروفایل، CV، کارت ویزیت، فرم تماس، رزرو نوبت وب |
-| درگاه‌های کاربر | `app/Http/Controllers/User/Payment/*` | پرداخت نوبت و تمدید عضویت |
-| reCAPTCHA واقعی | `FrontendController@adminContactMessage` و ... | فعلاً فقط وجود توکن بررسی می‌شود، اعتبارسنجی با سرور گوگل انجام نمی‌شود |
-| Push و کران‌جاب‌ها | `PushController`, `CronJobController` | نوتیفیکیشن و تمدید/انقضای خودکار |
-| یکپارچه‌سازی پیامک/واتساپ/تاوک | `resources/views/front/layout.blade.php` و تنظیمات | اسکریپت‌ها در SPA از bootstrap خوانده می‌شوند ولی همه رفتارها بازسازی نشده |
+| پنل کاربر (Blade) | ۴۰ کنترلر، ۲۱۰ ویو | داشبورد، پروفایل، تنظیمات، نمونه‌کارها، رزرو نوبت، API Integration و ... |
+| پنل ادمین (Blade) | ۴۱ کنترلر، ۱۰۷ ویو | مدیریت کاربران، پکیج‌ها، درگاه‌ها، زبان‌ها، نقش‌ها و ... |
+| ۱۹ درگاه آنلاین دیگر | `app/Http/Controllers/Payment/*` | استرایپ، پی‌پال، ... همچنان ۴۲۲؛ کال‌بک‌های نوبت کاربر هم نیست |
+| refund/void/inquiry درگاه‌ها | همان کنترلرها | پیاده نشده |
+| درگاه‌های پرداخت کاربر | ۲۵ کنترلر، ۵٬۴۴۴ خط | پرداخت نوبت و تمدید عضویت |
+| میکروسایت‌ها | `Front\CustomerController`، ۲۱ ویو `user-front` | ۱۲ قالب پروفایل، CV، کارت ویزیت، فرم تماس، رزرو نوبت وب |
+| بازیابی رمز و ثبت‌نام وب | `ForgotPasswordController`, `ResetPasswordController`, `RegisterController` | `/forgot`، `/password/*` و فرم ثبت‌نام وب نیست |
+| ایمیل‌های دیگر و کران‌جاب | `CronJobController`, `Admin\PushController` | تمدید/انقضا/نوبت/دامنه، ارسال پوش و `/subcheck`، `/check-payment` |
+| یکپارچه‌سازی پیامک/واتساپ/تاوک | ویوها و تنظیمات | اسکریپت‌ها در bootstrap هستند ولی رفتارها بازسازی نشده |
+| منوی SPA (`menus`/`socials`) | `FrontApiController@bootstrap` | خالی برمی‌گردد چون ستون‌های `basic_settings.menu` و `website_*` در دیتابیس نیستند (PHP هم همین را برمی‌گرداند) |
 
-## مقایسه و افزوده‌های جدید (بخش ۱۰ از `RUST_PORT_CHANGES.md`)
+## تفاوت‌های شناخته‌شده
 
-- اضافه شد: تأیید ایمیل (`/register/mode/{mode}/verify/{token}` و `/register/verify/{token}`)، اشتراک Web Push (`POST /push`)، مسیرهای ایناماد (`/enamad/status`, `/enamad/logo`, `/enamad/verify`, `/enamad/verify/manual`)، تأیید واقعی reCAPTCHA با `siteverify` گوگل در ورود و فرم تماس، و aliasهای وب (`POST /coupon`, `/subscribe`, `/payment/instructions`, `/admin/contact-msg`, `GET /check/{username}/username`).
-- فهرست کامل شکاف‌های باقی‌مانده (پنل ادمین/کاربر، ۲۵ درگاه آنلاین و کاربر، میکروسایت‌ها، SMTP/فاکتور، بازیابی رمز، کران‌جاب) در `docs/rust-port/GAP_ANALYSIS.md` است.
-- بازبینی بخش ۱۰ (بخش ۱۱ تغییرات): رفع خطای `updated_at` در `enamad/verify`، یکسان‌سازی قالب تاریخ `enamad_expire_date`، پشتیبانی `ENAMAD_API_URL`، و افزودن ویجت reCAPTCHA به فرم‌های ورود و تماس SPA.
-- اجرای زنده PHP و Rust و مقایسه (بخش ۱۲ تغییرات): رفع ۵۰۰ کوپن معتبر (`type AS coupon_type`)، پاسخ متنی `/coupon`، قالب پیام اعتبارسنجی لاراول در ورود/`push`/`contact-message`، و ریدایرکت `302` برای `/admin/contact-msg`. تفاوت‌های باقی‌مانده: نبود چک DNS/MX ایمیل، نبود ارسال ایمیل SMTP، و مقصد ریدایرکت تأیید ایمیل online.
-
-## ریویو کامل (بخش ۹ از `RUST_PORT_CHANGES.md`)
-- رفع شد: آپلود رسید، MIME واقعی، قیمت سمت سرور، session fixation، open redirect، توکن تصادفی امن، XSS عنوان در `spa.rs`، `safe_rel`، خطای ۵۰۰ ثبت نوبت (ستون `user_id`)، `contact_number`، رزرو همزمان، مالکیت دسته، قالب `transaction_details` آفلاین، Disqus در بلاگ SPA، toast تکراری، لینک صفحه موفقیت.
-- باقی‌مانده: منوی SPA (`menus`/`socials` خالی است چون ستون‌های `basic_settings.menu` و `website_*` در دیتابیس نیستند و PHP هم همین را برمی‌گرداند)، `membership.settings` زیرمجموعه `basic_extendeds`، نبود تراکنش در چک‌اوت، و بخش‌های پیاده‌نشده جدول بالا.
-
-## نکات تفاوت عمدی
-
-- `submit_url` و `instructions_url` در `checkout-summary` به `/api/front/membership-checkout` و `/api/front/payment-instructions` اشاره می‌کنند تا SPA پاسخ JSON بگیرد.
-- خطاهای ورود وب به‌جای ریدایرکت ۳۰۲ با نشست خطا، JSON ۴۲۲ برمی‌گردانند تا فرم SPA پیام را نشان دهد.
-- `coupons` و `memberships` بدون تراکنش SQL نوشته می‌شوند (مثل کنترلر PHP).
-- چک‌اوت Rust قیمت را سمت سرور حساب می‌کند، رسید را با MIME واقعی می‌سنجد و `referer` را به همان دامنه محدود می‌کند (سخت‌گیری امنیتی بیشتر از PHP).
-- ثبت نوبت API مالکیت `category_id` را بررسی می‌کند و داخل تراکنش رزرو را قفل می‌کند.
+- validation ایمیل در Rust فقط نحوی است؛ PHP در فرم تماس `email:rfc,dns` دارد.
+- `membership.settings` در Rust زیرمجموعه‌ای از `basic_extendeds` است.
+- خروجی `/enamad/logo` فقط در escape اسلش JSON فرق دارد؛ معنایی یکسان است.
+- `payment/instructions` با نام ناموجود: PHP خطای ۵۰۰، Rust ۴۰۴.
+- `POST /admin/contact-msg` موفق: هر دو ۳۰۲؛ Rust ایمیل می‌فرستد با SMTP تنظیمات سایت (PHP در این مسیر PHPMailer با STARTTLS/587 دارد).
+- کال‌بک تأیید ایمیل `online` در PHP به `/user/dashboard` می‌رود؛ در Rust به `/` (داشبورد پورت نشده).
 
 ## تست‌های انجام‌شده (خلاصه)
 
-- مقایسه زنده ۱۲ اندپوینت GET با PHP (اسکریپت `/tmp/proresume-port/compare.js`): همه یکسان به‌جز `csrf`.
-- تست CSRF: POST بدون توکن ۴۰۳، با توکن پذیرفته شد.
-- تست چک‌اوت: validation ۴۲۲، trial و offline با ساخت کامل رکوردها، سپس حذف داده تستی (`tools/rust-port/verify_cleanup.php`).
-- تست ورود وب: رمز درست (کاربر تأییدنشده) ۴۲۲ «Please verify your account»، رمز غلط ۴۲۲ «Credentials Does not Match!».
-- تست API v1: ثبت‌نام، پروفایل، نوبت‌ها، خروج و ۴۰۱ پس از خروج، ورود مجدد؛ سپس حذف داده تستی.
-- تست SPA: `GET /` با ۲۰۰، لینک اسکریپت `http://127.0.0.1:8010/react/assets/index-*.js` و خود فایل با ۲۰۰.
-- تست‌های ریویو (بخش ۹): رسید جعلی ۴۲۲ / رسید PNG واقعی ذخیره شد؛ `price=0` دستکاری‌شده ۴۲۲؛ ورود موفق ۲۰۰ با کوکی نشست رمزنگاری‌شده جدید؛ رزرو ۳ از ۳ اسلات موفق و چهارمی ۴۰۹؛ دسته نامعتبر ۴۲۲؛ `contact_number` ثبت شد؛ همه داده‌های تستی حذف شدند.
+- `compare.js`: ۱۱ اندپوینت داده‌ای GET برابر با PHP روی داده فعلی و `bootstrap` فقط `$.csrf` متفاوت.
+- تست‌های زنده روی مسیرهای جدید: ایناماد، Web Push، تأیید ایمیل، reCAPTCHA، کوپن معتبر/نامعتبر، پیام تماس، API v1، شش درگاه با ماک، SMTP با ماک؛ همه با پاک‌سازی داده تستی.
+- UI SPA در مرورگر دیده نشده؛ TLS واقعی SMTP و درگاه‌های واقعی تست نشده‌اند.
