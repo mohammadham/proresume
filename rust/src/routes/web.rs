@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -91,6 +91,18 @@ pub fn routes(route: &mut Router) {
         route.get("/register-user", admin_panel::users_list);
         route.post("/register-user/{id}/status", admin_panel::user_toggle_status);
         route.get("/packages", admin_panel::packages_list);
+        route.post("/packages/store", admin_crud_more::package_store);
+        route.post("/packages/{id}/toggle", admin_crud_more::package_toggle);
+        route.post("/packages/{id}/delete", admin_crud_more::package_delete);
+        route.get("/blogs", admin_crud_more::blogs_index);
+        route.post("/blogs/store", admin_crud_more::blogs_store);
+        route.post("/blogs/{id}/delete", admin_crud_more::blogs_delete);
+        route.get("/basic-settings", admin_crud_more::settings_index);
+        route.post("/basic-settings/update", admin_crud_more::settings_update);
+        route.get("/menus", admin_crud_more::menus_index);
+        route.post("/menus/update", admin_crud_more::menus_update);
+        route.get("/roles", admin_crud_more::roles_index);
+        route.get("/admins", admin_crud_more::admins_index);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);

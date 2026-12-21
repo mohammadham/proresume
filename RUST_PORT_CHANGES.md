@@ -317,3 +317,11 @@
   - سازنده وی‌کارت (`GET/POST /user/vcards` همراه با لینک پیش‌نمایش زنده `/{username}/vcard/{id}`)
   - سازنده رزومه CV (`GET/POST /user/cvs` همراه با لینک پیش‌نمایش زنده `/{username}/cv/{id}`)
 - **تست واحد:** افزودن `make_slug_cleans_punctuation`؛ مجموع تست‌ها: **18 passed; 0 failed**.
+
+## ۲۷. تکمیل ماژول‌های مدیریت ادمین SSR (`admin_crud_more.rs`)
+- **پکیج‌ها:** `POST /admin/packages/store`، `POST /admin/packages/{id}/toggle` و `POST /admin/packages/{id}/delete`.
+- **وبلاگ سایت:** `GET /admin/blogs`، `POST /admin/blogs/store` و `POST /admin/blogs/{id}/delete`.
+- **تنظیمات پایه سایت:** `GET /admin/basic-settings` و `POST /admin/basic-settings/update` (عنوان، رنگ برند، متن فوتر و کپی‌رایت).
+- **منو‌ساز واقعی (`menus`):** `GET /admin/menus` و `POST /admin/menus/update` با اعتبارسنجی آرایه JSON.
+- **نقش‌ها و مدیران:** `GET /admin/roles` و `GET /admin/admins`.
+- **تست واحد:** افزودن `validate_menu_json_requires_valid_array`؛ مجموع تست‌ها: **19 passed; 0 failed**.
