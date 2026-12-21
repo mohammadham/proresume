@@ -164,7 +164,7 @@ struct EnamadRow {
 
 async fn enamad_row() -> laravel::Result<Option<EnamadRow>> {
     db::query!(
-        "SELECT id, enamad_status, CAST(enamad_code AS CHAR) AS enamad_code, CAST(enamad_site_id AS CHAR) AS enamad_site_id, CAST(enamad_secret_key AS CHAR) AS enamad_secret_key, DATE_FORMAT(enamad_expire_date, '%Y-%m-%d %H:%i:%s') AS enamad_expire_date, CAST(enamad_logo_type AS CHAR) AS enamad_logo_type, CASE WHEN enamad_expire_date IS NULL OR enamad_expire_date > NOW() THEN 1 ELSE 0 END AS not_expired FROM basic_settings ORDER BY id ASC LIMIT 1"
+        "SELECT id, enamad_status, CAST(enamad_code AS CHAR) AS enamad_code, CAST(enamad_site_id AS CHAR) AS enamad_site_id, CAST(enamad_secret_key AS CHAR) AS enamad_secret_key, CAST(enamad_expire_date AS CHAR) AS enamad_expire_date, CAST(enamad_logo_type AS CHAR) AS enamad_logo_type, CASE WHEN enamad_expire_date IS NULL OR enamad_expire_date > CURDATE() THEN 1 ELSE 0 END AS not_expired FROM basic_settings ORDER BY id ASC LIMIT 1"
     )
     .select_one_as::<EnamadRow>()
     .await
@@ -256,7 +256,9 @@ pub async fn enamad_verify(
         .map(|h| h.split(':').next().unwrap_or(h).to_string())
         .unwrap_or_else(|| site.website_host.clone());
 
-    let response = client::post("https://api.enamad.ir/v1/verify")
+    let base = std::env::var("ENAMAD_API_URL").unwrap_or_else(|_| "https://api.enamad.ir/v1".to_string());
+    let verify_url = format!("{}/verify", base.trim_end_matches('/'));
+    let response = client::post(&verify_url)
         .accept_json()
         .timeout(30.seconds())
         .json(json!({
@@ -298,14 +300,14 @@ pub async fn enamad_verify(
         match &expire {
             Some(exp) => {
                 db::query!(
-                    "UPDATE basic_settings SET enamad_status = {db_status}, enamad_expire_date = {exp}, updated_at = NOW() WHERE id = {bs_id}"
+                    "UPDATE basic_settings SET enamad_status = {db_status}, enamad_expire_date = {exp} WHERE id = {bs_id}"
                 )
                 .update()
                 .await?;
             }
             None => {
                 db::query!(
-                    "UPDATE basic_settings SET enamad_status = {db_status}, updated_at = NOW() WHERE id = {bs_id}"
+                    "UPDATE basic_settings SET enamad_status = {db_status} WHERE id = {bs_id}"
                 )
                 .update()
                 .await?;

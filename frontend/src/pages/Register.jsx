@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, routeUrl, absoluteUrl, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
+import { Recaptcha } from '../components/Recaptcha';
 
 export function Register() {
   const { data, t } = useBootstrap();
@@ -210,6 +211,11 @@ export function Login() {
                     <span>{t('Password')} *</span>
                     <input type="password" name="password" className="form_control" />
                   </div>
+                  {Number(bs.is_recaptcha) === 1 && (
+                    <div className="form_group">
+                      <Recaptcha siteKey={bs.recaptcha_site_key} />
+                    </div>
+                  )}
                   <div className="form_group d-sm-flex justify-content-between">
                     <div>
                       <a href={routeUrl('/password/reset')}>{t('Lost your password')}?</a>

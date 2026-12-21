@@ -4,9 +4,11 @@ import { themeEnhance } from '../theme';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 import { UserCard } from './Home';
+import { Recaptcha } from '../components/Recaptcha';
 
 export function Contact() {
   const { data, t } = useBootstrap();
+  const bs = data.bs || {};
   const [page, setPage] = useState(null);
   const [sending, setSending] = useState(false);
 
@@ -101,6 +103,13 @@ export function Contact() {
                         <textarea className="form_control" placeholder={t('Message')} name="message" required />
                       </div>
                     </div>
+                    {Number(bs.is_recaptcha) === 1 && (
+                      <div className="col-lg-12">
+                        <div className="form_group">
+                          <Recaptcha siteKey={bs.recaptcha_site_key} />
+                        </div>
+                      </div>
+                    )}
                     <div className="col-lg-12">
                       <div className="form_group">
                         <button className="main-btn" disabled={sending}>{t('Submit')}</button>
