@@ -237,6 +237,88 @@ pub async fn send_password_reset_email(
     send_mail(&config, &mail).await
 }
 
+/// Subscription expired email (CronJobController@expired).
+pub async fn send_subscription_expired_email(
+    language_id: i64,
+    to: &str,
+    username: &str,
+    website_title: &str,
+) -> Result<(), String> {
+    if to.trim().is_empty() {
+        return Err("Recipient address is empty".to_string());
+    }
+    let res = send_template_email(
+        language_id,
+        "membership_expired",
+        to,
+        username,
+        &[("username", username), ("website_title", website_title)],
+        None,
+    )
+    .await;
+    if res.is_ok() {
+        return Ok(());
+    }
+    let config = load_smtp_config(language_id).await?;
+    let mail = MailMessage {
+        to: to.to_string(),
+        to_name: username.to_string(),
+        subject: format!("{} - Subscription Expired", website_title),
+        html: format!(
+            "<p>Hello {},</p><p>Your subscription on {} has expired. Please renew your membership to continue using all features.</p>",
+            html_escape(username),
+            html_escape(website_title)
+        ),
+        reply_to: None,
+        attachments: Vec::new(),
+    };
+    send_mail(&config, &mail).await
+}
+
+/// Subscription expiration reminder email (CronJobController@expired).
+pub async fn send_subscription_reminder_email(
+    language_id: i64,
+    to: &str,
+    username: &str,
+    expire_date: &str,
+    website_title: &str,
+) -> Result<(), String> {
+    if to.trim().is_empty() {
+        return Err("Recipient address is empty".to_string());
+    }
+    let res = send_template_email(
+        language_id,
+        "membership_expiry_reminder",
+        to,
+        username,
+        &[
+            ("username", username),
+            ("expire_date", expire_date),
+            ("website_title", website_title),
+        ],
+        None,
+    )
+    .await;
+    if res.is_ok() {
+        return Ok(());
+    }
+    let config = load_smtp_config(language_id).await?;
+    let mail = MailMessage {
+        to: to.to_string(),
+        to_name: username.to_string(),
+        subject: format!("{} - Subscription Expiry Reminder", website_title),
+        html: format!(
+            "<p>Hello {},</p><p>Your subscription on {} will expire on <strong>{}</strong>. Please renew before expiration to avoid interruption.</p>",
+            html_escape(username),
+            html_escape(website_title),
+            html_escape(expire_date)
+        ),
+        reply_to: None,
+        attachments: Vec::new(),
+    };
+    send_mail(&config, &mail).await
+}
+
 /// Membership confirmation + invoice PDF email.
 pub async fn send_invoice_email(d: &InvoiceMail<'_>) -> Result<(), String> {
     let package_price = package_price_text(d.package_price, d.currency, d.currency_position);

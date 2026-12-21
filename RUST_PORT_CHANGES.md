@@ -247,3 +247,12 @@
 - **صفحات SPA:** کامپوننت‌های `ForgotPassword` و `ResetPassword` در `frontend/src/pages/Register.jsx` و مسیرها در `frontend/src/main.jsx`؛ بیلد موفق (`index-BG-RdaSN.js`، 69.55 kB gzip) و کپی در `rust/public/react/`.
 - **تست‌های واحد Rust:** ۲ تست جدید برای `validate_reset_email` و `validate_reset_password_input` اضافه شد. مجموع تست‌های واحد: **10 passed; 0 failed**.
 - **نکته باقی‌مانده:** ارسال واقعی ایمیل ریست و جریان کامل در مرورگر روی دیتابیس زنده باید پس از بیلد مجدد باینری `proresume-rust` روی میزبان تست شود.
+
+## ۲۰. پورت `UserPermissionHelper` و کران‌جاب‌ها (`permissions.rs`، `cron.rs`)
+- **بررسی پوشه `updater/`:** مقایسه همه کنترلرهای `updater/app/Http/Controllers` با `app/Http/Controllers` نشان داد `updater/` صفر کنترلر اضافی دارد و تنها ۲ کنترلر `FrontApiController.php` و `SpaController.php` فقط در `app/` هستند.
+- **`rust/src/support/permissions.rs`:** معادل `UserPermissionHelper` شامل `user_package`، `package_permissions`، `has_pending_membership`، `has_next_membership`، `parse_features` و `has_feature`.
+- **ایمیل‌های اشتراک (`mail.rs`):** افزودن `send_subscription_expired_email` و `send_subscription_reminder_email` (ابتدا قالب `email_templates` و در صورت نبودن قالب، ارسال HTML استاندارد).
+- **کران‌جاب‌ها (`rust/src/http/handlers/cron.rs`):**
+  - `GET /subcheck`: بررسی عضویت‌های منقضی‌شده دیروز (بدون پکیج فعال) و عضویت‌های نزدیک به انقضا (بر اساس `expiration_reminder`) و ارسال ایمیل با خروجی JSON گزارشی.
+  - `GET /check-payment`: بررسی عضویت‌های در انتظار `Iyzico` (ثبت وضعیت آمادگی تا زمان پورت آداپتور درگاه Iyzico).
+- **تست واحد:** افزودن تست `parse_features_handles_valid_empty_and_invalid_json`؛ مجموع تست‌های واحد: **11 passed; 0 failed**.

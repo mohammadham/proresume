@@ -39,7 +39,7 @@
 | درگاه‌های پرداخت کاربر | ۲۵ کنترلر، ۵٬۴۴۴ خط | پرداخت نوبت و تمدید عضویت |
 | میکروسایت‌ها | `Front\CustomerController`، ۲۱ ویو `user-front` | ۱۲ قالب پروفایل، CV، کارت ویزیت، فرم تماس، رزرو نوبت وب |
 | بازیابی رمز، خروج و ثبت‌نام وب | `ForgotPasswordController`, `ResetPasswordController`, `LoginController@logout`, `RegisterController` | `/user/logout`، `/forgot`، `/password/email`، `/password/reset` و `/password/reset/{token}/email/{email}` همراه با صفحات SPA پیاده و با تست واحد اعتبارسنجی شدند (بخش ۱۹). فرم ثبت‌نام وب مستقل (خارج از چک‌اوت SPA) باقی است. |
-| ایمیل‌های دیگر و کران‌جاب | `CronJobController`, `Admin\PushController` | تمدید/انقضا/نوبت/دامنه، ارسال پوش و `/subcheck`، `/check-payment` |
+| ایمیل‌های دیگر و کران‌جاب | `CronJobController`, `Admin\PushController` | `GET /subcheck` و `GET /check-payment` به همراه `permissions.rs` و ایمیل‌های انقضا/یادآوری پیاده شدند (بخش ۲۰). تأیید ریموت Iyzico و ارسال Push ادمین باقی است. |
 | یکپارچه‌سازی پیامک/واتساپ/تاوک | ویوها و تنظیمات | اسکریپت‌ها در bootstrap هستند ولی رفتارها بازسازی نشده |
 | منوی SPA (`menus`/`socials`) | `AppServiceProvider.php` (جداول `menus` و `socials`) | برطرف شد در `front_api.rs` (بخش ۱۸): خواندن مستقیم از جدول‌های `menus` (با نگاشت شناسه صفحات به `slug`) و `socials` مرتب‌شده با `serial_number`. نیاز به بیلد مجدد و ری‌استارت باینری زنده برای نمایش در مرورگر. |
 
