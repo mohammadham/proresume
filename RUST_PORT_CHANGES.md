@@ -126,3 +126,26 @@
 - `/push` مثل PHP احراز هویت ندارد و هر کسی می‌تواند ردیف مهمان بسازد (محدودیت نرخ ندارد).
 - `contact-message` و فرم تماس هنوز ایمیلی ارسال نمی‌کنند (وابسته به SMTP پیاده‌نشده).
 - فرم‌های SPA فقط با فعال‌بودن `is_recaptcha` ویجت را نشان می‌دهند؛ چون در دیتابیس فعلی خاموش است، ظاهر ویجت در مرورگر دیده شدنی نیست و باید در محیط واقعی بررسی شود.
+
+## ۱۲. اجرای زنده PHP (8001) و Rust (8010) و مقایسه همه تغییرات جدید
+هر دو نسخه هم‌زمان اجرا شدند (PHP با هدر `Host: localhost` چون مسیرها با `Route::domain(WEBSITE_HOST)` محدودند، Rust روی `127.0.0.1:8010`). هر اندپوینت جدید با درخواست واقعی و همان ورودی روی هر دو زده و پاسخ/دیتابیس مقایسه شد.
+
+### ایرادهای پیدا و رفع‌شده در این مقایسه
+- **خطای ۵۰۰ کوپن معتبر:** در `front_api.rs` کوئری `SELECT ... type ...` می‌زد ولی `CouponRow` فیلد `coupon_type` می‌خواست (در تست‌های قبلی فقط کوپن نامعتبر آزمایش شده بود). به `type AS coupon_type` تغییر کرد. اکنون با کوپن آزمایشی `ZZPORT10` روی پکیج ۱۰: وب PHP و Rust هر دو `success` و بار دوم `Coupon already applied`؛ API هر دو `{"status":"success"}` (کوپن و رکوردها حذف شدند).
+- **قالب پاسخ `POST /coupon` وب:** PHP متن ساده (`text/html`) برمی‌گرداند ولی alias Rust JSON می‌داد. تابع `coupon_web` اضافه شد و منطق کوپن به `coupon_status` مشترک منتقل شد تا `/api/front/coupon` JSON بماند.
+- **پیام خطای اعتبارسنجی:** PHP پیام اول + `(and N more error(s))` می‌دهد ولی Rust پیام ثابت «The given data was invalid.» می‌داد. تابع `helpers::validation_summary` اضافه و در ورود وب، `POST /push` و `contact-message` استفاده شد؛ `contact-message` حالا فیلد `message` را هم مثل PHP برمی‌گرداند. مقایسه زنده: ورود خالی، ورود بدون توکن کپچا و با توکن جعلی، `push` خالی و `contact-message` با فیلدهای خالی اکنون روی هر دو یکسان است.
+- **`POST /admin/contact-msg`:** PHP پس از موفقیت `302` به صفحه قبل (referer) با flash برمی‌گردد ولی Rust `200` JSON می‌داد. هندلر `contact_web` اضافه شد: خطاها JSON ۴۲۲ (مثل Laravel برای درخواست JSON) و موفقیت `302` به referer همان دامنه (یا خانه). تست زنده: هر دو `302` به آدرس قبل؛ (PHP هنگام تست حدود ۳ ثانیه SMTP واقعی زد، Rust ایمیلی نمی‌فرستد چون SMTP پیاده نشده).
+
+### نتایج مقایسه زنده (یکسان)
+- `GET /enamad/status` و `/enamad/logo` با PHP یکسان (تفاوت فقط escape اسلش در JSON که معنایی نیست)؛ `/check/{username}/username` روی کاربر موجود `true` و ناموجود `false`.
+- `POST /subscribe`: ثبت جدید و تکراری روی هر دو یکسان (`message` / `errors.email`) و ردیف‌ها ساخته و بعد حذف شدند.
+- `POST /push`: معتبر `{"success":true}` و درج `guests` + `push_subscriptions` با `subscribable_type=App\Models\Guest`؛ نامعتبر ۴۲۲ با پیام یکسان `The endpoint field is required. (and 2 more errors)`.
+- `POST /payment/instructions` با درگاه موجود `Bank of America Corp.` خروجی یکسان؛ با نام ناموجود PHP خطای ۵۰۰ و Rust ۴۰۴ («Offline gateway not found») می‌دهد (بهبود عمدی).
+- `GET /register/mode/login/verify/{token}`: هر دو `302` و `email_verified=1`؛ آدرس مقصد با دامنه خود هر نسخه متفاوت است (طبیعی).
+- `POST /admin/contact-msg` با فیلدهای خالی: قالب خطای اعتبارسنجی یکسان شد.
+
+### تفاوت‌های باقی‌مانده
+- قانون `email:rfc,dns` در PHP ایمیل‌های بدون MX معتبر (مثل `port@example.com`) را رد می‌کند ولی `helpers::is_valid_email` در Rust فقط نحوی است و DNS/MX را چک نمی‌کند.
+- تأیید ایمیل `mode=online` در PHP به `/user/dashboard` و توکن نامعتبر پاسخ خالی ۲۰۰؛ در Rust به `/` و `/login` می‌رود (داشبورد کاربر پورت نشده).
+- `contact-message` و `/admin/contact-msg` در Rust واقعاً ایمیل نمی‌فرستند (SMTP پیاده نشده)؛ PHP تلاش می‌کند.
+- رگرسیون: `compare.js` همچنان ۱۱ اندپوینت `IDENTICAL` و bootstrap فقط `$.csrf`؛ `rust` لاگ خطا نداشت؛ دیتابیس تمیز است (`users=16`، کوپن/مشترک/مهمان تستی صفر، `is_recaptcha=0`، enamad=`[1,"2030-01-01"]`).

@@ -37,6 +37,7 @@
 - اضافه شد: تأیید ایمیل (`/register/mode/{mode}/verify/{token}` و `/register/verify/{token}`)، اشتراک Web Push (`POST /push`)، مسیرهای ایناماد (`/enamad/status`, `/enamad/logo`, `/enamad/verify`, `/enamad/verify/manual`)، تأیید واقعی reCAPTCHA با `siteverify` گوگل در ورود و فرم تماس، و aliasهای وب (`POST /coupon`, `/subscribe`, `/payment/instructions`, `/admin/contact-msg`, `GET /check/{username}/username`).
 - فهرست کامل شکاف‌های باقی‌مانده (پنل ادمین/کاربر، ۲۵ درگاه آنلاین و کاربر، میکروسایت‌ها، SMTP/فاکتور، بازیابی رمز، کران‌جاب) در `docs/rust-port/GAP_ANALYSIS.md` است.
 - بازبینی بخش ۱۰ (بخش ۱۱ تغییرات): رفع خطای `updated_at` در `enamad/verify`، یکسان‌سازی قالب تاریخ `enamad_expire_date`، پشتیبانی `ENAMAD_API_URL`، و افزودن ویجت reCAPTCHA به فرم‌های ورود و تماس SPA.
+- اجرای زنده PHP و Rust و مقایسه (بخش ۱۲ تغییرات): رفع ۵۰۰ کوپن معتبر (`type AS coupon_type`)، پاسخ متنی `/coupon`، قالب پیام اعتبارسنجی لاراول در ورود/`push`/`contact-message`، و ریدایرکت `302` برای `/admin/contact-msg`. تفاوت‌های باقی‌مانده: نبود چک DNS/MX ایمیل، نبود ارسال ایمیل SMTP، و مقصد ریدایرکت تأیید ایمیل online.
 
 ## ریویو کامل (بخش ۹ از `RUST_PORT_CHANGES.md`)
 - رفع شد: آپلود رسید، MIME واقعی، قیمت سمت سرور، session fixation، open redirect، توکن تصادفی امن، XSS عنوان در `spa.rs`، `safe_rel`، خطای ۵۰۰ ثبت نوبت (ستون `user_id`)، `contact_number`، رزرو همزمان، مالکیت دسته، قالب `transaction_details` آفلاین، Disqus در بلاگ SPA، toast تکراری، لینک صفحه موفقیت.
