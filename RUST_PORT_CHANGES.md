@@ -333,3 +333,9 @@
 ## ۲۹. تنظیمات SEO و مدیریت پاپ‌آپ‌های ادمین (`admin_crud_more.rs`)
 - `GET /admin/seo` و `POST /admin/seo/update`: ویرایش کلیدواژه و توضیحات متای صفحه اصلی و قیمت‌ها برای زبان پیش‌فرض.
 - `GET /admin/popups` و `POST /admin/popups/{id}/toggle`: نمایش و فعال/غیرفعال‌سازی پاپ‌آپ‌های اعلانات.
+
+## ۳۰. دامنه اختصاصی (کاربر/ادمین) و مدیریت شبکه‌های اجتماعی سایت (`domains.rs`)
+- **کاربر:** `GET /user/domains` و `POST /user/domains/request` (درخواست دامنه اختصاصی با نرمال‌سازی `normalize_domain`).
+- **ادمین:** `GET /admin/domains` و `POST /admin/domains/{id}/status` (تأیید/رد درخواست دامنه اختصاصی).
+- **شبکه‌های اجتماعی سایت:** `GET /admin/socials`، `POST /admin/socials/store` و `POST /admin/socials/{id}/delete`.
+- **تست واحد:** افزودن `normalize_domain_strips_scheme_and_rejects_invalid`؛ مجموع تست‌ها: **20 passed; 0 failed**.

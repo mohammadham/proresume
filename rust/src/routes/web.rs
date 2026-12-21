@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -71,6 +71,8 @@ pub fn routes(route: &mut Router) {
         route.get("/cvs", user_crud_more::cvs_index);
         route.post("/cvs/store", user_crud_more::cvs_store);
         route.post("/cvs/{id}/delete", user_crud_more::cvs_delete);
+        route.get("/domains", domains::user_domains_index);
+        route.post("/domains/request", domains::user_domains_request);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
@@ -107,6 +109,11 @@ pub fn routes(route: &mut Router) {
         route.post("/seo/update", admin_crud_more::seo_update);
         route.get("/popups", admin_crud_more::popups_index);
         route.post("/popups/{id}/toggle", admin_crud_more::popup_toggle);
+        route.get("/domains", domains::admin_domains_index);
+        route.post("/domains/{id}/status", domains::admin_domains_status);
+        route.get("/socials", domains::admin_socials_index);
+        route.post("/socials/store", domains::admin_socials_store);
+        route.post("/socials/{id}/delete", domains::admin_socials_delete);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);
