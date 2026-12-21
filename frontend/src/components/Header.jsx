@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { routeUrl, isInternalLink, absoluteUrl } from '../api';
 import { useBootstrap } from '../store-hooks';
 
@@ -7,13 +7,12 @@ const HOME = () => routeUrl('/');
 
 /** Renders app routes via React Router, everything else as a normal anchor. */
 export function SmartLink({ to, ...props }) {
-  const navigate = useNavigate();
   if (!isInternalLink(to)) {
     return <a href={to} {...props} />;
   }
   const prefix = (window.__SITEBASE__ || '') + '/';
   const rest = to.startsWith(prefix) ? to.slice(prefix.length) : to.replace(/^\//, '');
-  return <Link to={`/${rest}`} {...props} onClick={() => navigate(0)} />;
+  return <Link to={`/${rest}`} {...props} />;
 }
 
 /** View Profile / template links must open in a new tab like the Blade era. */
@@ -39,7 +38,7 @@ export function Header() {
     if (link.type === 'blogs') return routeUrl('/blogs');
     if (link.type === 'contact') return routeUrl('/contact');
     if (link.type === 'custom') return link.href || '#';
-    if (/^\d+$/.test(String(link.type))) return routeUrl('/p/SLUG').replace('/SLUG', '');
+    if (/^\d+$/.test(String(link.type))) return link.slug ? routeUrl(`/p/${link.slug}`) : '#';
     return '#';
   }
 

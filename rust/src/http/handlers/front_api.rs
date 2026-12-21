@@ -325,6 +325,31 @@ pub async fn bootstrap(session: Session, site: Section<Site>) -> laravel::Result
     )
     .select_as::<UlinkRow>()
     .await?;
+    // Load menus and socials from their real tables (matching AppServiceProvider.php),
+    // instead of the non-existent basic_settings.menu / website_* columns in FrontApiController.
+    let menu_row = db::query!(
+        "SELECT CAST(menus AS CHAR) AS menus FROM menus WHERE language_id = {lang_id} LIMIT 1"
+    )
+    .select_one_as::<MenuRow>()
+    .await?;
+    let page_rows = db::query!(
+        "SELECT id, slug FROM pages WHERE language_id = {lang_id}"
+    )
+    .select_as::<PageSlugRow>()
+    .await?;
+    let page_slugs: std::collections::HashMap<i64, String> = page_rows
+        .into_iter()
+        .filter_map(|p| p.slug.map(|s| (p.id, s)))
+        .collect();
+    let menus = helpers::resolve_menu_links(
+        menu_row.as_ref().and_then(|r| r.menus.as_deref()),
+        &page_slugs,
+    );
+    let socials = db::query!(
+        "SELECT icon, url FROM socials ORDER BY serial_number ASC"
+    )
+    .select_as::<SocialRow>()
+    .await?;
 
     let user = match session.get::<i64>("user_id") {
         Some(uid) => {
@@ -424,9 +449,9 @@ pub async fn bootstrap(session: Session, site: Section<Site>) -> laravel::Result
         "rtl": lang.rtl,
         "lang": lang.code,
         "langs": langs,
-        "menus": [],
+        "menus": menus,
         "user": user,
-        "socials": [],
+        "socials": socials,
         "ulinks": ulinks,
         "popups": popups,
         "csrf": session.token(),

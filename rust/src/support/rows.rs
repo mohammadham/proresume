@@ -201,6 +201,17 @@ pub struct SocialRow {
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
+pub struct MenuRow {
+    pub menus: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+pub struct PageSlugRow {
+    pub id: i64,
+    pub slug: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
 pub struct PermissionRow {
     pub permissions: Option<String>,
 }

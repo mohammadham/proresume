@@ -172,3 +172,128 @@ pub fn is_valid_email(email: &str) -> bool {
     }
     true
 }
+
+/// Parse the `menus.menus` JSON array and enrich numeric page-ID items with
+/// their corresponding `slug` from the `pages` table (mirroring `getHref()`
+/// in Laravel's `app/Http/Helpers/Helper.php`).
+pub fn resolve_menu_links(
+    raw_json: Option<&str>,
+    page_slugs: &std::collections::HashMap<i64, String>,
+) -> Value {
+    let mut value = match raw_json.and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+        Some(v @ Value::Array(_)) => v,
+        _ => return json!([]),
+    };
+    enrich_menu_array(&mut value, page_slugs);
+    value
+}
+
+fn enrich_menu_array(value: &mut Value, page_slugs: &std::collections::HashMap<i64, String>) {
+    if let Value::Array(items) = value {
+        for item in items.iter_mut() {
+            if let Value::Object(map) = item {
+                let page_id = match map.get("type") {
+                    Some(Value::String(s)) => s.parse::<i64>().ok(),
+                    Some(Value::Number(n)) => n.as_i64(),
+                    _ => None,
+                };
+                if let Some(id) = page_id {
+                    if let Some(slug) = page_slugs.get(&id) {
+                        map.insert("slug".to_string(), json!(slug));
+                    }
+                }
+                if let Some(children) = map.get_mut("children") {
+                    enrich_menu_array(children, page_slugs);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn validation_summary_formats_laravel_messages() {
+        let mut empty = serde_json::Map::new();
+        assert_eq!(validation_summary(&empty), "The given data was invalid.");
+
+        empty.insert("email".into(), json!(["The email field is required."]));
+        assert_eq!(validation_summary(&empty), "The email field is required.");
+
+        empty.insert("password".into(), json!(["The password field is required."]));
+        assert_eq!(
+            validation_summary(&empty),
+            "The email field is required. (and 1 more error)"
+        );
+
+        empty.insert("name".into(), json!(["The name field is required."]));
+        assert_eq!(
+            validation_summary(&empty),
+            "The email field is required. (and 2 more errors)"
+        );
+    }
+
+    #[test]
+    fn nl2br_preserves_line_endings() {
+        assert_eq!(nl2br("a\r\nb\nc\rd"), "a<br />\r\nb<br />\nc<br />\rd");
+    }
+
+    #[test]
+    fn urlencode_matches_php() {
+        assert_eq!(urlencode("hello world!"), "hello+world%21");
+        assert_eq!(urlencode("a-b_c.1"), "a-b_c.1");
+    }
+
+    #[test]
+    fn split_helpers_skip_empty_entries() {
+        assert_eq!(split_lines(Some("a\r\n\nb\n")), vec!["a", "b"]);
+        assert_eq!(split_comma(Some("one,,two,")), vec!["one", "two"]);
+    }
+
+    #[test]
+    fn json_array_converts_strings_and_numbers() {
+        assert_eq!(json_array(Some(r#"["a", 2, true]"#)), vec!["a", "2"]);
+        assert!(json_array(Some("not json")).is_empty());
+    }
+
+    #[test]
+    fn resolve_menu_links_enriches_nested_page_ids() {
+        let mut slugs = HashMap::new();
+        slugs.insert(10, "about-us".to_string());
+        slugs.insert(12, "terms".to_string());
+        let raw = r##"[
+            {"text":"Home","type":"home","target":"_self"},
+            {"text":"About","type":"10","target":"_self"},
+            {"text":"More","type":"custom","href":"#","target":"_self","children":[
+                {"text":"Terms","type":12,"target":"_self"},
+                {"text":"Missing","type":"999","target":"_self"}
+            ]}
+        ]"##;
+        let resolved = resolve_menu_links(Some(raw), &slugs);
+        let arr = resolved.as_array().unwrap();
+        assert_eq!(arr[0].get("slug"), None);
+        assert_eq!(arr[1].get("slug").and_then(|v| v.as_str()), Some("about-us"));
+        let children = arr[2]["children"].as_array().unwrap();
+        assert_eq!(children[0].get("slug").and_then(|v| v.as_str()), Some("terms"));
+        assert_eq!(children[1].get("slug"), None);
+        assert_eq!(resolve_menu_links(None, &slugs), json!([]));
+    }
+
+    #[test]
+    fn email_validation_checks_basic_syntax() {
+        assert!(is_valid_email("user@example.com"));
+        assert!(!is_valid_email("bad email@example.com"));
+        assert!(!is_valid_email("missing-at.com"));
+        assert!(!is_valid_email("user@.example.com"));
+    }
+
+    #[test]
+    fn full_name_trims_missing_parts() {
+        assert_eq!(full_name(Some("Ali"), Some("Rezaei")), "Ali Rezaei");
+        assert_eq!(full_name(Some("Ali"), None), "Ali");
+        assert_eq!(full_name(None, None), "");
+    }
+}

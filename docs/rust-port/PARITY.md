@@ -41,7 +41,7 @@
 | بازیابی رمز و ثبت‌نام وب | `ForgotPasswordController`, `ResetPasswordController`, `RegisterController` | `/forgot`، `/password/*` و فرم ثبت‌نام وب نیست |
 | ایمیل‌های دیگر و کران‌جاب | `CronJobController`, `Admin\PushController` | تمدید/انقضا/نوبت/دامنه، ارسال پوش و `/subcheck`، `/check-payment` |
 | یکپارچه‌سازی پیامک/واتساپ/تاوک | ویوها و تنظیمات | اسکریپت‌ها در bootstrap هستند ولی رفتارها بازسازی نشده |
-| منوی SPA (`menus`/`socials`) | `FrontApiController@bootstrap` | خالی برمی‌گردد چون ستون‌های `basic_settings.menu` و `website_*` در دیتابیس نیستند (PHP هم همین را برمی‌گرداند) |
+| منوی SPA (`menus`/`socials`) | `AppServiceProvider.php` (جداول `menus` و `socials`) | برطرف شد در `front_api.rs` (بخش ۱۸): خواندن مستقیم از جدول‌های `menus` (با نگاشت شناسه صفحات به `slug`) و `socials` مرتب‌شده با `serial_number`. نیاز به بیلد مجدد و ری‌استارت باینری زنده برای نمایش در مرورگر. |
 
 ## تفاوت‌های شناخته‌شده
 
