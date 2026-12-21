@@ -409,3 +409,14 @@
 - **`GET /llms.txt`**: مانیفست استاندارد GEO برای موتورهای پاسخ هوش مصنوعی شامل خلاصه برند، صفحات کلیدی و سوالات متداول (`faqs`).
 - **متا و داده‌های ساختاریافته JSON-LD:** افزودن `meta description`, `OpenGraph`, `Twitter Card`, `canonical` و `JSON-LD` (`Organization` + `WebSite` در `spa.rs` و `Person` در `microsite.rs`).
 - **تست واحد:** افزودن `xml_esc_escapes_all_entities`؛ مجموع تست‌ها: **27 passed; 0 failed**.
+
+## ۴۱. تست زنده کامل نسخه Release و رفع ۴ خطای اسکیمای دیتابیس (`72bde1af`)
+- **خطاهای کشف‌شده در اجرای زنده و رفع‌شده:**
+  - `user_job_experiences` → `job_experiences` (`microsite.rs`, `user_panel.rs`, `user_crud_more.rs`).
+  - `user_followers` → `followers` (`user_panel.rs`).
+  - حذف ستون ناموجود `conversation_id` از کوئری `GET /check-payment` (`cron.rs`).
+  - مدیریت خطای نبود جدول `user_contact_messages` (`extras.rs`, `microsite.rs`).
+- **نتیجه تست زنده ۲۲ اندپوینت روی باینری Release (`http://127.0.0.1:8010`):** **۲۲/۲۲ پاسخ `HTTP 200 OK`** در بازه **`0.9ms` تا `12.9ms`** (به‌جز اولین درخواست سرد `/` = `45.4ms`).
+- **تأیید داده‌های واقعی در `bootstrap`:** `menus=8`، `socials=7`، `langs=3`.
+- **تست مرورگر زنده:** نمایش کامل منوی هدر (۸ لینک اصلی + ۶ زیرمنو)، ۷ آیکون سوشال فوتر، جابه‌جایی SPA به `/pricing` بدون خطا، صفر خطای کنسول، وجود متا/OG/canonical/JSON-LD، و بدون اسکرول افقی در دسکتاپ (`1440px`) و موبایل (`390px`).
+- **نکات ظاهری باقی‌مانده از ممیزی مرورگر (بخش SPA):** منوی موبایل در `390px` بدون دکمه همبرگری جمع‌شونده است، هدر چسبان در اسکرول و صفحات داخلی می‌شکند، لینک‌های `http://example.com/` از داده تست دیتابیس هستند و لوگوی اینماد canary (`RESTORE-CANARY`) از سمت `trustseal.enamad.ir` خطای ۴۰۰ برمی‌گرداند.
