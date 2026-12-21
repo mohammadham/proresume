@@ -123,6 +123,7 @@ fn user_nav(active: &str) -> Vec<NavItem<'static>> {
         NavItem { label: "Dashboard", href: "/user/dashboard", active: active == "dashboard" },
         NavItem { label: "Edit Profile", href: "/user/profile", active: active == "profile" },
         NavItem { label: "Site Settings", href: "/user/basic-settings", active: active == "settings" },
+        NavItem { label: "Themes (12+)", href: "/user/themes", active: active == "themes" },
         NavItem { label: "Skills", href: "/user/skills", active: active == "skills" },
         NavItem { label: "Services", href: "/user/services", active: active == "services" },
         NavItem { label: "Portfolios", href: "/user/portfolios", active: active == "portfolios" },
@@ -306,6 +307,14 @@ pub async fn profile_form(session: Session, site: Section<Site>) -> laravel::Res
     </div>
     <div class="field"><label>Address</label><textarea name="address" rows="3">{ad}</textarea></div>
     <button class="btn" type="submit">Update Profile</button>
+  </form>
+</div>
+<div class="card" style="max-width:520px">
+  <h3>Upload Profile Photo</h3>
+  <form method="post" action="/user/profile/photo" enctype="multipart/form-data">
+    <input type="hidden" name="_token" value="{csrf}">
+    <div class="field"><label>Image (JPG, PNG, GIF, WebP — max 5MB)</label><input type="file" name="photo" accept="image/*" required></div>
+    <button class="btn" type="submit">Upload Photo</button>
   </form>
 </div>"#,
         csrf = esc(&csrf),

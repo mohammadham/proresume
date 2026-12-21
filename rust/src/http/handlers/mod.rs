@@ -22,3 +22,4 @@ pub mod user_crud;
 pub mod user_crud_more;
 pub mod user_integrations;
 pub mod user_panel;
+pub mod user_themes;

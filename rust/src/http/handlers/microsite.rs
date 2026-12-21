@@ -8,6 +8,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::support::ssr::{esc, html_response};
+use crate::support::themes::{cv_template_css, find_theme, profile_theme_css, vcard_template_css};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct TenantUserRow {
@@ -73,6 +74,7 @@ struct ExpRow {
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct VcardRow {
     id: i64,
+    template: i64,
     name: Option<String>,
     occupation: Option<String>,
     company: Option<String>,
@@ -291,49 +293,34 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         }
     }
 
-    let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title>
-<style>
-:root{{--accent:{accent};--bg:#f8fafc;--card:#fff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0}}
-*{{box-sizing:border-box}}body{{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);line-height:1.6}}
-.hero{{background:linear-gradient(135deg,var(--accent),#0f172a);color:#fff;padding:56px 20px;text-align:center}}
-.avatar{{width:112px;height:112px;border-radius:50%;object-fit:cover;border:4px solid rgba(255,255,255,.35);margin-bottom:14px}}
-.wrap{{max-width:1040px;margin:0 auto;padding:32px 20px}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}}
-.card{{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px}}
-.pf img{{width:100%;height:170px;object-fit:cover;border-radius:8px;margin-bottom:10px}}
-.skill{{margin-bottom:12px}}.skill-top{{display:flex;justify-content:space-between;font-size:14px;margin-bottom:4px}}
-.bar{{height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden}}.bar div{{height:100%;background:var(--accent)}}
-.soc{{display:inline-block;color:#fff;background:rgba(255,255,255,.15);padding:6px 12px;border-radius:99px;margin:4px;text-decoration:none;font-size:13px}}
-.nav-sub{{margin-top:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}}
-.nav-sub a{{color:#fff;border:1px solid rgba(255,255,255,.4);padding:6px 14px;border-radius:99px;text-decoration:none;font-size:13px}}
-.wm-badge{{position:fixed;bottom:16px;right:16px;background:var(--accent);color:#fff;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:600;text-decoration:none;box-shadow:0 6px 18px rgba(0,0,0,.18);z-index:50}}
-.muted{{color:var(--muted);font-size:13px}}h2{{margin-top:34px;border-bottom:2px solid var(--accent);display:inline-block;padding-bottom:4px}}
-footer{{text-align:center;color:var(--muted);padding:30px 20px;font-size:13px}}
-</style></head><body>
+    let theme_meta = find_theme(bs.as_ref().and_then(|b| b.theme.as_deref()));
+    let theme_css = profile_theme_css(theme_meta.id, &accent);
+    let inner = format!(
+        r#"<div class="page">
 <header class="hero">
   {photo_html}
-  <h1>{name}</h1>
-  <p>{loc}</p>
-  <div>{social_html}</div>
-  <nav class="nav-sub">
-    <a href="/{uname}/services">Services</a>
-    <a href="/{uname}/portfolios">Portfolio</a>
-    <a href="/{uname}/blogs">Blogs</a>
-    <a href="/{uname}/contact">Contact</a>
-  </nav>
+  <div>
+    <h1>{name}</h1>
+    <p>{loc}</p>
+    <div>{social_html}</div>
+    <nav class="nav-sub">
+      <a href="/{uname}/services">Services</a>
+      <a href="/{uname}/portfolios">Portfolio</a>
+      <a href="/{uname}/blogs">Blogs</a>
+      <a href="/{uname}/contact">Contact</a>
+    </nav>
+  </div>
 </header>
+<div>
 <main class="wrap">
   {skills_sec}
   {services_sec}
   {exp_sec}
   {pf_sec}
 </main>
-<footer>Powered by <a href="/">ProResume</a>{badges_html}</footer>
-</body></html>"#,
-        title = esc(title),
-        accent = accent,
+<footer>Powered by <a href="/">ProResume</a> · {theme_label}{badges_html}</footer>
+</div>
+</div>"#,
         photo_html = photo_html,
         name = esc(full_name),
         uname = esc(&username),
@@ -347,7 +334,16 @@ footer{{text-align:center;color:var(--muted);padding:30px 20px;font-size:13px}}
         services_sec = if srv_html.is_empty() { String::new() } else { format!("<h2>Services</h2><div class=\"grid\">{}</div>", srv_html) },
         exp_sec = if exp_html.is_empty() { String::new() } else { format!("<h2>Experience</h2><div class=\"grid\">{}</div>", exp_html) },
         pf_sec = if pf_html.is_empty() { String::new() } else { format!("<h2>Portfolio</h2><div class=\"grid\">{}</div>", pf_html) },
+        theme_label = esc(theme_meta.label),
         badges_html = badges_html,
+    );
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<style>{theme_css}</style></head><body>{inner}</body></html>"#,
+        title = esc(title),
+        theme_css = theme_css,
+        inner = inner,
     );
     Ok(html_response(html))
 }
@@ -359,7 +355,7 @@ pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Re
     };
     let uid = u.id;
     let card = db::query!(
-        "SELECT id, name, occupation, company, email, phone, address, website_url, CAST(introduction AS CHAR) AS introduction, profile_image, base_color \
+        "SELECT id, COALESCE(template, 1) AS template, name, occupation, company, email, phone, address, website_url, CAST(introduction AS CHAR) AS introduction, profile_image, base_color \
          FROM user_vcards WHERE id = {id} AND user_id = {uid} LIMIT 1"
     )
     .select_one_as::<VcardRow>()
@@ -368,25 +364,21 @@ pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Re
         return Err(laravel::abort(404));
     };
     let accent = color_css(c.base_color.as_deref());
+    let vc_css = vcard_template_css(c.template, &accent);
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{name}</title>
-<style>
-body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f1f5f9;font-family:system-ui,sans-serif;padding:20px}}
-.vcard{{background:#fff;border-radius:18px;max-width:420px;width:100%;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.12)}}
-.top{{background:{accent};color:#fff;padding:30px 22px;text-align:center}}
-.body{{padding:22px}}.row{{padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:14px}}
-</style></head><body><div class="vcard">
+<style>{vc_css}</style></head><body><div class="vcard">
 <div class="top"><h1>{name}</h1><p>{occ} · {comp}</p></div>
 <div class="body">
   <p>{intro}</p>
-  <div class="row"><strong>Email:</strong> {email}</div>
-  <div class="row"><strong>Phone:</strong> {phone}</div>
-  <div class="row"><strong>Address:</strong> {addr}</div>
-  <div class="row"><strong>Website:</strong> {web}</div>
+  <div class="row"><strong>Email</strong><span>{email}</span></div>
+  <div class="row"><strong>Phone</strong><span>{phone}</span></div>
+  <div class="row"><strong>Address</strong><span>{addr}</span></div>
+  <div class="row"><strong>Website</strong><span>{web}</span></div>
 </div></div></body></html>"#,
         name = esc(&c.name.clone().unwrap_or_default()),
-        accent = accent,
+        vc_css = vc_css,
         occ = esc(&c.occupation.clone().unwrap_or_default()),
         comp = esc(&c.company.clone().unwrap_or_default()),
         intro = esc(&c.introduction.clone().unwrap_or_default()),
@@ -414,22 +406,24 @@ pub async fn cv(Params((username, id)): Params<(String, i64)>) -> laravel::Resul
         return Err(laravel::abort(404));
     };
     let accent = color_css(cv.base_color.as_deref());
-    let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title>
-<style>
-body{{margin:0;background:#e2e8f0;font-family:system-ui,sans-serif;padding:24px}}
-.sheet{{max-width:820px;margin:0 auto;background:#fff;padding:44px;border-top:6px solid {accent};box-shadow:0 10px 30px rgba(0,0,0,.08)}}
-h1{{margin:0 0 4px;color:{accent}}}
-</style></head><body><article class="sheet">
-<h1>{name}</h1><p><strong>{occ}</strong></p><hr><p>{bio}</p>
-</article></body></html>"#,
-        title = esc(&cv.cv_name.clone().or_else(|| cv.name.clone()).unwrap_or_else(|| "CV".to_string())),
-        accent = accent,
-        name = esc(&cv.name.clone().unwrap_or_default()),
-        occ = esc(&cv.occupation.clone().unwrap_or_default()),
-        bio = esc(&cv.bio.clone().unwrap_or_default()),
-    );
+    let cv_css = cv_template_css(cv.template, &accent);
+    let title = esc(&cv.cv_name.clone().or_else(|| cv.name.clone()).unwrap_or_else(|| "CV".to_string()));
+    let name = esc(&cv.name.clone().unwrap_or_default());
+    let occ = esc(&cv.occupation.clone().unwrap_or_default());
+    let bio = esc(&cv.bio.clone().unwrap_or_default());
+    let html = if cv.template == 2 {
+        format!(
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title><style>{cv_css}</style></head>
+<body><article class="sheet"><aside class="side"><h1>{name}</h1><p>{occ}</p></aside><main class="main"><h2>Profile</h2><p>{bio}</p></main></article></body></html>"#
+        )
+    } else {
+        format!(
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title><style>{cv_css}</style></head>
+<body><article class="sheet"><h1>{name}</h1><p><strong>{occ}</strong></p><hr><p>{bio}</p></article></body></html>"#
+        )
+    };
     Ok(html_response(html))
 }
 

@@ -37,7 +37,7 @@
 | ۱۹ درگاه آنلاین دیگر | `app/Http/Controllers/Payment/*` | استرایپ، پی‌پال، ... همچنان ۴۲۲؛ کال‌بک‌های نوبت کاربر هم نیست |
 | refund/void/inquiry درگاه‌ها | همان کنترلرها | پیاده نشده |
 | درگاه‌های پرداخت کاربر | ۲۵ کنترلر، ۵٬۴۴۴ خط | پرداخت نوبت و تمدید عضویت |
-| میکروسایت‌ها | `Front\CustomerController`، ۲۱ ویو `user-front`، `vcard`، `cv` | **هسته SSR پیاده شد (بخش ۲۳):** `/{username}`, `/{username}/vcard/{id}`, `/{username}/cv/{id}` با رنگ برند کاربر و SEO کامل. قالب‌های چندگانه ۱۲‌گانه، فرم تماس و نوبت‌دهی وب مستأجر باقی است. |
+| میکروسایت‌ها | `Front\CustomerController`، ۲۱ ویو `user-front`، `vcard`، `cv` | **پیاده شد (بخش‌های ۲۳ و ۳۹):** ۱۴ قالب پروفایل (`light`, `dark`, `1..=12`)، ۱۰ قالب vCard (`1..=10`) و ۲ قالب CV (`1..=2`) با رندر SSR سریع، نشان واترمارک/اینماد، ناوبری زیرصفحات (`services`, `portfolios`, `blogs`, `contact`) و انتخابگر بصری تم در `/user/themes`. |
 | بازیابی رمز، خروج و ثبت‌نام وب | `ForgotPasswordController`, `ResetPasswordController`, `LoginController@logout`, `RegisterController` | `/user/logout`، `/forgot`، `/password/email`، `/password/reset` و `/password/reset/{token}/email/{email}` همراه با صفحات SPA پیاده و با تست واحد اعتبارسنجی شدند (بخش ۱۹). فرم ثبت‌نام وب مستقل (خارج از چک‌اوت SPA) باقی است. |
 | ایمیل‌های دیگر و کران‌جاب | `CronJobController`, `Admin\PushController` | `GET /subcheck` و `GET /check-payment` به همراه `permissions.rs` و ایمیل‌های انقضا/یادآوری پیاده شدند (بخش ۲۰). تأیید ریموت Iyzico و ارسال Push ادمین باقی است. |
 | یکپارچه‌سازی پیامک/واتساپ/تاوک | ویوها و تنظیمات | اسکریپت‌ها در bootstrap هستند ولی رفتارها بازسازی نشده |

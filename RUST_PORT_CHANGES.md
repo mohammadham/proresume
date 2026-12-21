@@ -393,3 +393,12 @@
 - **بهبود ریسپانسیو و UX (`ssr.rs`):** افزودن `.table-wrap` با اسکرول افقی لمسی برای جداول، `width: 100%` روی فیلدها، افکت hover روی دکمه‌ها و چیدمان موبایل‌دوست سایدبار در عرض کمتر از `768px`.
 - **همگام‌سازی منوها:** افزودن لینک‌های جدید به سایدبارهای `user_panel.rs` و `admin_panel.rs`.
 - **تست واحد:** افزودن `validates_app_type_and_coordinates`؛ مجموع تست‌ها: **24 passed; 0 failed**.
+
+## ۳۹. سیستم ۱۲ قالب پروفایل + ۱۰ قالب vCard + ۲ قالب CV، انتخابگر تم و آپلود تصویر (`themes.rs`, `user_themes.rs`, `microsite.rs`)
+- **سیستم قالب چندگانه (`rust/src/support/themes.rs`):**
+  - **۱۴ قالب پروفایل/میکروسایت:** `light`، `dark` و `1..=12` (شامل چیدمان‌های متمایز: `centered`, `split`, `sidebar`, `minimal`, `gradient`, `bento`, `editorial`, `clean`) با پشتیبانی رنگ برند پویا و واکنش‌گرایی موبایل.
+  - **۱۰ قالب وی‌کارت (`1..=10`):** متصل به ستون `user_vcards.template`.
+  - **۲ قالب رزومه CV (`1` کلاسیک تک‌ستونه، `2` مدرن دوستونه با سایدبار تیره):** متصل به ستون `user_cvs.template`.
+- **انتخابگر بصری تم (`user_themes.rs`):** `GET /user/themes` و `POST /user/themes/update` با نمایش کارت پیش‌نمایش همه قالب‌ها از `/assets/front/img/user/themes/*` و دکمه پیش‌نمایش زنده `/{username}`.
+- **آپلود امن تصویر پروفایل:** `POST /user/profile/photo` (بررسی MIME نوع تصویر `jpeg|png|gif|webp` و سقف `5MB`، نام‌گذاری تصادفی با `laravel::str::random`) + فرم آپلود در `/user/profile`.
+- **تست واحد:** افزودن ۲ تست جدید (`all_twelve_themes_plus_light_dark_resolve_cleanly`, `generated_theme_css_includes_accent_and_layout`)؛ مجموع تست‌ها: **26 passed; 0 failed**.
