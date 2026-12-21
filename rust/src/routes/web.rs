@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_panel};
+use crate::http::handlers::{admin_crud, admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -70,9 +70,19 @@ pub fn routes(route: &mut Router) {
         route.get("/packages", admin_panel::packages_list);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
+        route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);
         route.get("/coupons", admin_panel::coupons_list);
+        route.post("/coupons/store", admin_crud::coupon_store);
+        route.post("/coupons/{id}/delete", admin_crud::coupon_delete);
+        route.get("/pages", admin_crud::pages_index);
+        route.post("/pages/store", admin_crud::pages_store);
+        route.post("/pages/{id}/delete", admin_crud::pages_delete);
+        route.get("/faqs", admin_crud::faqs_index);
+        route.post("/faqs/store", admin_crud::faqs_store);
+        route.post("/faqs/{id}/delete", admin_crud::faqs_delete);
         route.get("/languages", admin_panel::languages_list);
         route.get("/subscribers", admin_panel::subscribers_list);
+        route.post("/subscribers/{id}/delete", admin_crud::subscriber_delete);
     });
 
     // ---------- Web routes of the PHP reference that the SPA shares ----------

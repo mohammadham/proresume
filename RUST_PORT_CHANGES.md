@@ -295,3 +295,13 @@
   - نوبت‌ها (`GET /user/appointments`, `POST /user/appointments/{id}/status`)
 - **منوی پنل کاربر:** لینک همه ماژول‌های جدید به سایدبار `user_panel.rs` اضافه شد.
 - **تست واحد:** افزودن `slugify_normalizes_titles`؛ مجموع تست‌ها: **16 passed; 0 failed**.
+
+## ۲۵. ماژول‌های CRUD پنل ادمین SSR (`admin_crud.rs`)
+- **مدیریت محتوا و پیکربندی (محافظت‌شده با `admin_id`):**
+  - سوالات متداول (`GET /admin/faqs`, `POST /admin/faqs/store`, `POST /admin/faqs/{id}/delete`)
+  - صفحات پویا (`GET /admin/pages`, `POST /admin/pages/store`, `POST /admin/pages/{id}/delete`)
+  - فعال/غیرفعال‌سازی درگاه پرداخت (`POST /admin/gateways/{id}/toggle`)
+  - ساخت و حذف کوپن (`POST /admin/coupons/store`, `POST /admin/coupons/{id}/delete`)
+  - حذف مشترک خبرنامه (`POST /admin/subscribers/{id}/delete`)
+- **منوی پنل ادمین:** افزودن لینک Pages و FAQs به سایدبار `admin_panel.rs`.
+- **تست واحد:** افزودن `validate_coupon_rejects_empty_code_or_non_positive_value`؛ مجموع تست‌ها: **17 passed; 0 failed**.

@@ -142,6 +142,8 @@ fn admin_nav(active: &str) -> Vec<NavItem<'static>> {
         NavItem { label: "Payment Log", href: "/admin/payment-log", active: active == "payments" },
         NavItem { label: "Gateways", href: "/admin/gateways", active: active == "gateways" },
         NavItem { label: "Coupons", href: "/admin/coupons", active: active == "coupons" },
+        NavItem { label: "Pages", href: "/admin/pages", active: active == "pages" },
+        NavItem { label: "FAQs", href: "/admin/faqs", active: active == "faqs" },
         NavItem { label: "Languages", href: "/admin/languages", active: active == "languages" },
         NavItem { label: "Subscribers", href: "/admin/subscribers", active: active == "subscribers" },
         NavItem { label: "Public Site", href: "/", active: false },
