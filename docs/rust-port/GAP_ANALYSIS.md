@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | API عمومی SPA | `Front\FrontApiController` (۲۲ اندپوینت) | کامل؛ ۱۱ اندپوینت داده‌ای با PHP یکسان |
 | سرو SPA و دارایی‌ها | `Front\SpaController`, `public/assets` | کامل (`spa.rs`, `assets.rs`) |
-| چک‌اوت عضویت | `Front\CheckoutController` | trial / رایگان / آفلاین با رسید؛ درگاه آنلاین نیست |
+| چک‌اوت عضویت | `Front\CheckoutController` | trial / رایگان / آفلاین با رسید؛ شش درگاه آنلاین ایرانی (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت) |
 | ورود وب | `User\Auth\LoginController` | کامل + reCAPTCHA واقعی |
 | تأیید ایمیل | `User\Auth\RegisterController@token` | اضافه شد (`/register/mode/{mode}/verify/{token}` و `/register/verify/{token}`) |
 | REST API v1 | `API\AuthController`, `ProviderController`, `AppointmentController` | کامل |
@@ -26,7 +26,7 @@
 | --- | --- | --- | --- |
 | پنل کاربر (Blade) | `app/Http/Controllers/User/*.php` + `resources/views/user/` | ۴۰ فایل، ۹٬۳۲۴ خط + ۲۱۰ ویو | داشبورد، پروفایل، تنظیمات پایه، زبان‌ها، نمونه‌کارها، خدمات، مهارت‌ها، تحصیلات، تجربه کاری، بلاگ، رزرو نوبت، API Integration، قالب‌ها، QR، vCard، CV، دامنه/ساب‌دامین، دنبال‌کننده‌ها، لاگ پرداخت و ... |
 | پنل ادمین (Blade) | `app/Http/Controllers/Admin/*.php` + `resources/views/admin/` | ۴۱ فایل، ۸٬۲۳۰ خط + ۱۰۷ ویو | داشبورد، تنظیمات سایت، منو‌ساز، صفحه اصلی، صفحات، بلاگ، پکیج‌ها، درگاه‌ها، کاربران، نقش‌ها/دسترسی‌ها، زبان‌ها، اعلان‌ها، کوپن، مالیات/لاگ پرداخت، دامنه‌ها، Push و ... |
-| درگاه‌های پرداخت آنلاین | `app/Http/Controllers/Payment/*.php` + `routes/payment_gateways.php` | ۲۶ فایل، ۶٬۵۰۰ خط | ۲۵ درگاه (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت، استرایپ، پی‌پال، ...) و کال‌بک‌های `membership/*`؛ فعلاً ۴۲۲ صریح |
+| درگاه‌های پرداخت آنلاین | `app/Http/Controllers/Payment/*.php` + `routes/payment_gateways.php` | ۲۶ فایل، ۶٬۵۰۰ خط | ۶ درگاه ایرانی (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت) با کال‌بک امن پیاده شد (بخش ۱۳). ۱۹ درگاه دیگر و refund/void و کال‌بک‌های نوبت کاربر باقی است |
 | درگاه‌های پرداخت کاربر | `app/Http/Controllers/User/Payment/*.php` | ۲۵ فایل، ۵٬۴۴۴ خط | پرداخت نوبت و تمدید عضویت در پنل کاربر |
 | میکروسایت کاربران | `Front\CustomerController`, `resources/views/user-front/` | ۱ فایل ۸۶۹ خط + ۲۱ ویو | ۱۲ قالب پروفایل، CV، کارت ویزیت، فرم تماس، رزرو نوبت وب، مسیرهای `/{username}/*` |
 | ایمیل و فاکتور | `MegaMailer`, `makeInvoice`, `resources/views/emails`, `pdf` | ۴ ویو + کلاس‌ها | ارسال SMTP با تنظیمات دیتابیس، قالب‌های ایمیل، فاکتور PDF؛ به آن وابسته‌اند: بازیابی رمز، ارسال لینک تأیید، پیام تماس، یادآوری/انقضا |

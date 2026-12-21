@@ -10,6 +10,7 @@
 | سرو SPA | `Front\SpaController` | `spa.rs`؛ جای‌نگهداری‌های `__SITEBASE__`، `__SITE_TITLE__`، `/REACTBASE/` و متاتگ CSRF |
 | دارایی‌ها | `public/assets` | سرو فقط‌خواندنی + تبدیل فایل‌های PHP رنگ CSS به CSS |
 | چک‌اوت عضویت | `Front\CheckoutController@checkout/store` | اعتبارسنجی کامل، کوپن، trial، رایگان، آفلاین با رسید (اعتبارسنجی MIME واقعی + آپلود سالم)؛ قیمت سمت سرور (مقاوم به دستکاری `price`)؛ ساخت کاربر و همه رکوردهای پیش‌فرض. تفاوت: تراکنش SQL ندارد |
+| درگاه‌های آنلاین ایرانی | `Payment\{ZarinPal,Zibal,IdPay,NextPay,PayIr,Mellat}Controller` | شش درگاه با کال‌بک امن (بدون CSRF)، قفل تراکنش `FOR UPDATE` و رد کال‌بک تکراری، verify سمت سرور با کنترل مبلغ، صدور عضویت از payload تراکنش (بدون وابستگی به سشن). تست زنده با ماک محلی. refund/void/ایمیل/فاکتور ندارد |
 | کوپن / راهنمای پرداخت | `Front\CheckoutController@coupon`، `FrontendController@paymentInstruction` | پیاده و تست‌شده |
 | ورود وب | `User\Auth\LoginController@login` | پیاده؛ قفل ۱۵ دقیقه‌ای، تأیید ایمیل، بن، شمارش تلاش، reCAPTCHA (بررسی وجود توکن)، `session.regenerate()` در ورود موفق |
 | REST API v1 | `API\AuthController`, `API\ProviderController`, `API\AppointmentController` | همه مسیرها، توکن سازگار Sanctum، اعتبارسنجی و پیام‌های فارسی؛ رزرو داخل تراکنش با `FOR UPDATE` (ضد رزرو دوگانه)، بررسی مالکیت دسته‌بندی، `contact_number` مشتری؛ تست جریان کامل |
@@ -21,7 +22,7 @@
 
 | بخش | مرجع PHP | توضیح |
 | --- | --- | --- |
-| درگاه‌های پرداخت آنلاین و کال‌بک‌ها | `app/Http/Controllers/Payment/*`، `routes/payment_gateways.php` | ۲۵ درگاه (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت، استرایپ، پی‌پال و ...). فعلاً پاسخ ۴۲۲ صریح. |
+| درگاه‌های پرداخت آنلاین و کال‌بک‌ها | `app/Http/Controllers/Payment/*`، `routes/payment_gateways.php` | ۶ درگاه ایرانی (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت) پیاده شد. ۱۹ درگاه دیگر (استرایپ، پی‌پال، ...) فعلاً پاسخ ۴۲۲ صریح می‌دهند. |
 | ایمیل و فاکتور | `MegaMailer`, `makeInvoice` | ارسال SMTP، قالب‌های ایمیل و PDF فاکتور |
 | تأیید ایمیل/بازیابی رمز | `RegisterController@token`, `ForgotPasswordController`, `ResetPasswordController` | مسیرهای ثبت‌نام کامل و ریست رمز |
 | پنل کاربر (Blade) | `routes/web.php` گروه `/user/*` | داشبورد، پروفایل، تنظیمات، نمونه‌کارها، رزرو نوبت، درگاه‌های کاربر و ... |
