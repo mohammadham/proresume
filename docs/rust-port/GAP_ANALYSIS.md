@@ -29,8 +29,8 @@
 | درگاه‌های پرداخت آنلاین | `app/Http/Controllers/Payment/*.php` + `routes/payment_gateways.php` | ۲۶ فایل، ۶٬۵۰۰ خط | ۶ درگاه ایرانی (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت) با کال‌بک امن پیاده شد (بخش ۱۳). ۱۹ درگاه دیگر و refund/void و کال‌بک‌های نوبت کاربر باقی است |
 | درگاه‌های پرداخت کاربر | `app/Http/Controllers/User/Payment/*.php` | ۲۵ فایل، ۵٬۴۴۴ خط | پرداخت نوبت و تمدید عضویت در پنل کاربر |
 | میکروسایت کاربران | `Front\CustomerController`, `resources/views/user-front/` | ۱ فایل ۸۶۹ خط + ۲۱ ویو | ۱۲ قالب پروفایل، CV، کارت ویزیت، فرم تماس، رزرو نوبت وب، مسیرهای `/{username}/*` |
-| ایمیل و فاکتور | `MegaMailer`, `makeInvoice`, `resources/views/emails`, `pdf` | ۴ ویو + کلاس‌ها | ارسال SMTP با تنظیمات دیتابیس، قالب‌های ایمیل، فاکتور PDF؛ به آن وابسته‌اند: بازیابی رمز، ارسال لینک تأیید، پیام تماس، یادآوری/انقضا |
-| ثبت‌نام وب و بازیابی رمز | `User\Auth\RegisterController`, `ForgotPasswordController`, `ResetPasswordController`, `User\ForgotController` | ۸ فایل، ۶۰۰ خط | ثبت‌نام وب (با ایمیل تأیید)، `/forgot`، `/password/reset` (تبدیل به صفحه‌های SPA و توکن `password_resets`) |
+| ایمیل و فاکتور | `MegaMailer`, `makeInvoice`, `resources/views/emails`, `pdf` | ۴ ویو + کلاس‌ها | SMTP (TLS/STARTTLS/SSL/plain)، تأیید حساب، فاکتور عضویت PDF و پیام تماس پیاده شد (بخش ۱۴). باقی: ایمیل‌های تمدید/انقضا/نوبت/دامنه، فونت فارسی در PDF، ارسال انبوه |
+| ثبت‌نام وب و بازیابی رمز | `User\Auth\RegisterController`, `ForgotPasswordController`, `ResetPasswordController`, `User\ForgotController` | ۸ فایل، ۶۰۰ خط | لینک ایمیل تأیید حساب پیاده شد؛ فرم ثبت‌نام وب، `/forgot` و `/password/reset` (با توکن `password_resets`) باقی است |
 | ویوهای عمومی Blade | `resources/views/front/` | ۲۸ ویو | صفحه‌های SPA معادل دارند؛ فقط چند فرم (فراموشی رمز) صفحه SPA ندارد |
 | کران‌جاب و Push ارسال | `CronJobController`, `Admin\PushController` | ۲۷۵ + ۶۶ خط | `GET /subcheck`، `GET /check-payment`، ارسال نوتیفیکیشن Web Push (اشتراک‌گیری اضافه شد) |
 | به‌روزرسانی/ابزار | `UpdateController`, `Admin\CacheController`, `Summernote` upload | کوچک | مسیرهای آپدیت، پاک‌سازی کش، آپلود ویرایشگر |

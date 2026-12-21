@@ -180,3 +180,27 @@
 - ۱۹ درگاه آنلاین دیگر (استرایپ، پی‌پال، ...) و درگاه‌های پرداخت پنل کاربر هنوز منتقل نشده‌اند؛ چک‌اوت برای آن‌ها همان ۴۲۲ قبلی را می‌دهد.
 - refund/void/inquiry این شش درگاه و ایمیل/فاکتور PDF پس از پرداخت هنوز پیاده نشده‌اند.
 - تست با درگاه واقعی انجام نشد؛ همه تست‌ها با ماک محلی و اعتبارنامه‌های تست دیتابیس بود.
+
+## ۱۴. ارسال ایمیل SMTP و تأیید ایمیل ثبت‌نام
+ماژول جدید `rust/src/support/mail.rs` اضافه شد و سه نوع ایمیل واقعاً از طریق SMTP ارسال می‌شوند: تأیید حساب، فاکتور عضویت (با پیوست PDF) و پیام فرم تماس.
+
+- **تنظیمات و اتصال:** از `basic_extendeds` خوانده می‌شود (`is_smtp`، `smtp_host`، `smtp_port`، `encryption`، `smtp_username`، `smtp_password`، `from_mail`، `from_name`، `to_mail`). حالت‌های `TLS`/`STARTTLS`، `SSL`/`SMTPS` (TLS مستقیم) و بدون رمزنگاری پشتیبانی می‌شوند؛ AUTH LOGIN، EHLO، MAIL FROM/RCPT TO/DATA با dot-stuffing و timeout ۳۰ ثانیه. برای TLS از `tokio-rustls` و `webpki-roots` (که به‌عنوان وابستگی غیرمستقیم در `Cargo.lock` بودند) استفاده شد و دو قابلیت `net`/`time` به `tokio` اضافه شد.
+- **قالب ایمیل‌ها:** از جدول `email_templates` (مثل MegaMailer) با جایگذاری `{username}`، `{customer_name}`، `{verification_link}`، `{package_title}`، `{package_price}`، `{activation_date}`، `{expire_date}`، `{website_title}`. ایمیل HTML به صورت UTF-8/base64 با هدرهای RFC 2047 برای متن غیرانگلیسی و `multipart/mixed` برای پیوست ارسال می‌شود.
+- **تأیید حساب:** در `store()` هنگام ساخت کاربر جدید، ایمیل `email_verification` با لینک `{site_url}/register/mode/{online|offline}/verify/{token}` ارسال می‌شود (خطا مانع ساخت حساب نمی‌شود، مثل PHP). کلیک روی لینک همان مسیر `misc::verify_email` را می‌زند: `email_verified=1`، برای `online` ورود با نشست جدید و ریدایرکت به `/`، برای `offline` ریدایرکت به `/login` با فلش موفقیت.
+- **فاکتور عضویت:** بعد از خرید رایگان (`registration_with_free_package`)، trial (`registration_with_trial_package`) و هر شش درگاه آنلاین (`registration_with_premium_package`) ایمیل تأیید با پیوست PDF ارسال می‌شود. فاکتور PDF (یک صفحه، Helvetica، همان فیلدهای `pdf/membership.blade.php`) در `public/assets/front/invoices/` ساخته، پیوست و سپس حذف می‌شود. (متن فارسی در PDF با `?` جایگزین می‌شود چون فونت جاسازی نشده؛ HTML ایمیل فارسی را درست نشان می‌دهد.)
+- **پیام تماس:** `POST /api/front/contact-message` و alias `/admin/contact-msg` ایمیل را به `to_mail` از طرف `from_mail/from_name` با `Reply-To` ایمیل فرستنده و متن/نام فرستنده در بدنه می‌فرستد. در صورت خطای SMTP پاسخ ۴۲۲ با خطای `mail` برمی‌گردد و فلش خطا ثبت می‌شود.
+
+### تست زنده (SMTP ماک محلی بدون TLS روی 8025 + ماک زرین‌پال)
+تنظیمات SMTP و ارز به طور موقت عوض شد (سپس از روی ردیف مشابه دیتابیس بازیابی شد) و موارد زیر تأیید شد:
+- خرید رایگان: دو ایمیل دریافت شد؛ «Verify Your Email» با لینک تأیید درست و «You have registered successfully» (قالب free) با پیوست PDF.
+- کلیک روی لینک ایمیل: `302` به `/`، `email_verified=1` و ورود کاربر در نشست (`bootstrap.user`).
+- خرید آنلاین زرین‌پال (ماک): ایمیل تأیید و ایمیل premium با HTML درست (`ZZ Mail Test`، `50000 IRT`، تاریخ‌ها) و پیوست PDF معتبر (`%PDF-1.4` تا `%%EOF`، ۱۸۰۰ بایت) دریافت شد؛ فایل فاکتور در پوشه invoices باقی نماند.
+- فرم تماس: ایمیل به `admin@proresume.test` با `Reply-To: port@gmail.com`، موضوع و متن درست؛ پاسخ `200 ok`.
+- با SMTP خراب (پورت ۱): فرم تماس `422` با پیام «Message could not be sent. Please try again later.» داد؛ ولی ثبت‌نام رایگان همچنان موفق بود و کاربر ساخته شد (خطای ایمیل در لاگ ثبت و نادیده گرفته شد).
+- پاک‌سازی کامل: کاربران/تراکنش‌ها/پکیج تستی حذف، تنظیمات SMTP و ارز به مقادیر قبلی برگشت، فایل‌های موقت حذف شد.
+
+### نکات باقی‌مانده
+- اتصال TLS/STARTTLS و SSL پیاده شده ولی با سرور واقعی تست نشد (تست زنده فقط روی SMTP بدون TLS محلی بود)؛ اعتبارنامه Mailtrap داخل دیتابیس هم تستی است.
+- اگر `is_smtp=0` باشد Rust خطا برمی‌گرداند (PHP به `mail()` محلی برمی‌گشت).
+- فاکتور PDF ساده و فقط ASCII است؛ فونت فارسی جاسازی نشده. ایمیل/فاکتور membership_extend و ایمیل‌های پنل کاربر/ادمین (نوبت، دامنه، انقضا، ...) هنوز پیاده نشده‌اند.
+- رگرسیون: `compare.js` همچنان ۱۱ اندپوینت `IDENTICAL` (bootstrap فقط `$.csrf`) و `GET /` سالم؛ لاگ Rust خطایی نداشت.

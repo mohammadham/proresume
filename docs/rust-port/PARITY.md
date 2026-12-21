@@ -22,9 +22,10 @@
 
 | بخش | مرجع PHP | توضیح |
 | --- | --- | --- |
+| بازیابی رمز و ایمیل‌های دیگر | `ForgotPasswordController`, `ResetPasswordController`, `CronJobController`, پنل کاربر/ادمین | ایمیل‌های تمدید/انقضا/نوبت/دامنه و ریست رمز پیاده نشده‌اند (زیرساخت SMTP آماده است) |
 | درگاه‌های پرداخت آنلاین و کال‌بک‌ها | `app/Http/Controllers/Payment/*`، `routes/payment_gateways.php` | ۶ درگاه ایرانی (زرین‌پال، زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر، ملت) پیاده شد. ۱۹ درگاه دیگر (استرایپ، پی‌پال، ...) فعلاً پاسخ ۴۲۲ صریح می‌دهند. |
-| ایمیل و فاکتور | `MegaMailer`, `makeInvoice` | ارسال SMTP، قالب‌های ایمیل و PDF فاکتور |
-| تأیید ایمیل/بازیابی رمز | `RegisterController@token`, `ForgotPasswordController`, `ResetPasswordController` | مسیرهای ثبت‌نام کامل و ریست رمز |
+| ایمیل و فاکتور | `MegaMailer`, `makeInvoice` | ارسال SMTP (TLS/STARTTLS/SSL/plain + AUTH LOGIN) برای تأیید حساب، فاکتور عضویت (PDF پیوست) و پیام تماس؛ قالب‌ها از `email_templates`؛ فاکتور PDF ساده ASCII. تست با SMTP محلی. سایر ایمیل‌ها (تمدید، پنل کاربر/ادمین) و تست TLS واقعی باقی است |
+| تأیید ایمیل/بازیابی رمز | `RegisterController@token`, `ForgotPasswordController`, `ResetPasswordController` | تأیید ایمیل با لینک ثبت‌نام و ارسال ایمیل تأیید پیاده شد؛ بازیابی رمز و ثبت‌نام وب با فرم هنوز نیست |
 | پنل کاربر (Blade) | `routes/web.php` گروه `/user/*` | داشبورد، پروفایل، تنظیمات، نمونه‌کارها، رزرو نوبت، درگاه‌های کاربر و ... |
 | پنل ادمین (Blade) | `routes/web.php` گروه `/admin/*` | مدیریت کاربران، پکیج‌ها، درگاه‌ها و ... |
 | میکروسایت‌ها | `FrontendController@userDetailView` و ویوهای `user/profile*` | ۱۲ قالب پروفایل، CV، کارت ویزیت، فرم تماس، رزرو نوبت وب |
