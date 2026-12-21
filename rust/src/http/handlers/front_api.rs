@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::config::site::Site;
+use crate::http::handlers::misc;
 use crate::support::helpers;
 use crate::support::i18n;
 use crate::support::rows::*;
@@ -1175,6 +1176,17 @@ pub async fn contact_message(
                 &mut errors,
                 "g-recaptcha-response",
                 format!("{}.", t("Please verify that you are not a robot")),
+            );
+        } else if !misc::recaptcha_ok(st.lang.id, &token).await? {
+            let t = |key: &str| tr(&st.lang, key);
+            push_error(
+                &mut errors,
+                "g-recaptcha-response",
+                format!(
+                    "{}! {}.",
+                    t("Captcha error"),
+                    t("try again later or contact site admin")
+                ),
             );
         }
     }

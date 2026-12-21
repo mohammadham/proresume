@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, checkout, front_api, spa};
+use crate::http::handlers::{assets, checkout, front_api, misc, spa};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -23,6 +23,24 @@ pub fn routes(route: &mut Router) {
     route.get("/membership/offline/success", spa::serve);
     route.get("/login", spa::serve);
     route.post("/login", checkout::login);
+
+    // ---------- Web routes of the PHP reference that the SPA shares ----------
+    route.get("/check/{username}/username", front_api::check_username);
+    route.post("/subscribe", front_api::subscribe);
+    route.post("/coupon", front_api::coupon);
+    route.post("/payment/instructions", front_api::payment_instructions);
+    route.post("/admin/contact-msg", front_api::contact_message);
+    route.post("/push", misc::push_store);
+    route.get("/register/mode/{mode}/verify/{token}", misc::verify_email);
+    route.get("/register/verify/{token}", misc::verify_email_legacy);
+    route.get("/enamad/status", misc::enamad_status);
+    route.get("/enamad/logo", misc::enamad_logo);
+    route
+        .post("/enamad/verify", misc::enamad_verify)
+        .without_middleware::<laravel::http::middleware::PreventRequestForgery>();
+    route
+        .post("/enamad/verify/manual", misc::enamad_verify)
+        .without_middleware::<laravel::http::middleware::PreventRequestForgery>();
 
     // ---------- Shared site assets and language switch ----------
     route.get("/changelanguage/{lang}", front_api::change_language);

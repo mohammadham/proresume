@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::config::site::Site;
+use crate::http::handlers::misc;
 use crate::support::helpers;
 use crate::support::i18n;
 use crate::support::rows::LanguageRow;
@@ -738,13 +739,26 @@ pub async fn login(session: Session, site: Section<Site>, request: Request) -> l
     .unwrap_or(0);
     if is_recaptcha == 1 {
         let token = input.recaptcha.clone().unwrap_or_default();
-        if token.trim().is_empty() {
-            return Ok(Json(json!({
+        let captcha_error = |message: String| -> Response {
+            Json(json!({
                 "message": "The given data was invalid.",
-                "errors": {"g-recaptcha-response": [format!("{}.", trans(&lang, "Please verify that you are not a robot"))]},
+                "errors": {"g-recaptcha-response": [message]},
             }))
             .into_response()
-            .with_status(StatusCode::UNPROCESSABLE_ENTITY));
+            .with_status(StatusCode::UNPROCESSABLE_ENTITY)
+        };
+        if token.trim().is_empty() {
+            return Ok(captcha_error(format!(
+                "{}.",
+                trans(&lang, "Please verify that you are not a robot")
+            )));
+        }
+        if !misc::recaptcha_ok(lid, &token).await? {
+            return Ok(captcha_error(format!(
+                "{}! {}.",
+                trans(&lang, "Captcha error"),
+                trans(&lang, "try again later or contact site admin")
+            )));
         }
     }
 
