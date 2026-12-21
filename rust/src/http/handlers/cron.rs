@@ -27,7 +27,6 @@ struct CronMemberRow {
 #[derive(Debug, Serialize, db::FromRow)]
 struct PendingIyzicoRow {
     id: i64,
-    conversation_id: Option<String>,
 }
 
 async fn default_settings() -> (i64, String, i64) {
@@ -128,29 +127,21 @@ pub async fn subcheck() -> laravel::Result<Response> {
 /// `GET /check-payment` — verifies pending Iyzico memberships.
 pub async fn check_payment() -> laravel::Result<Response> {
     let pending = db::query!(
-        "SELECT id, conversation_id FROM memberships WHERE status = 0 AND payment_method = 'Iyzico'"
+        "SELECT id FROM memberships WHERE status = 0 AND payment_method = 'Iyzico'"
     )
     .select_as::<PendingIyzicoRow>()
     .await?;
 
     let checked = pending.len();
-    let approved = 0usize;
-    let rejected = 0usize;
-    let skipped = pending
-        .iter()
-        .filter(|r| r.conversation_id.as_deref().unwrap_or("").is_empty())
-        .count();
-
     Ok(Json(json!({
         "ok": true,
         "checked": checked,
-        "approved": approved,
-        "rejected": rejected,
-        "skipped": skipped,
-        "note": if checked > skipped {
+        "approved": 0,
+        "rejected": 0,
+        "note": if checked > 0 {
             "Iyzico remote verification requires porting the Iyzico gateway adapter."
         } else {
-            "No pending Iyzico memberships with conversation_id."
+            "No pending Iyzico memberships."
         }
     }))
     .into_response())

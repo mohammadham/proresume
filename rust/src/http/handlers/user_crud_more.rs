@@ -251,7 +251,7 @@ pub async fn exp_index(session: Session, site: Section<Site>) -> laravel::Result
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
-         FROM user_job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC"
+         FROM job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC"
     ).select_as::<ExpItemRow>().await?;
     let mut html = String::new();
     for r in &rows {
@@ -301,7 +301,7 @@ pub async fn exp_store(session: Session, site: Section<Site>, request: Request) 
     let end_date = f.get("end_date").map(|s| s.trim()).filter(|s| !s.is_empty());
     let is_continue: i64 = if end_date.is_none() { 1 } else { 0 };
     db::query!(
-        "INSERT INTO user_job_experiences (user_id, lang_id, company_name, designation, start_date, end_date, is_continue, serial_number, created_at, updated_at) \
+        "INSERT INTO job_experiences (user_id, lang_id, company_name, designation, start_date, end_date, is_continue, serial_number, created_at, updated_at) \
          VALUES ({uid}, {lid}, {company}, {role}, {start_date}, {end_date}, {is_continue}, 1, NOW(), NOW())"
     ).insert().await?;
     session.flash("success", "Experience added.");
@@ -311,7 +311,7 @@ pub async fn exp_store(session: Session, site: Section<Site>, request: Request) 
 pub async fn exp_delete(session: Session, site: Section<Site>, Params(id): Params<i64>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    db::query!("DELETE FROM user_job_experiences WHERE id = {id} AND user_id = {uid}").delete().await?;
+    db::query!("DELETE FROM job_experiences WHERE id = {id} AND user_id = {uid}").delete().await?;
     session.flash("success", "Experience deleted.");
     Ok(Redirect::to("/user/job-experiences").into_response())
 }

@@ -162,7 +162,7 @@ async fn count_user_items(uid: i64) -> (i64, i64, i64, i64, i64, i64, i64) {
         .scalar::<i64>().await.ok().flatten().unwrap_or(0);
     let blogs = db::query!("SELECT COUNT(*) FROM user_blogs WHERE user_id = {uid}")
         .scalar::<i64>().await.ok().flatten().unwrap_or(0);
-    let experiences = db::query!("SELECT COUNT(*) FROM user_job_experiences WHERE user_id = {uid}")
+    let experiences = db::query!("SELECT COUNT(*) FROM job_experiences WHERE user_id = {uid}")
         .scalar::<i64>().await.ok().flatten().unwrap_or(0);
     let achievements = db::query!("SELECT COUNT(*) FROM user_achievements WHERE user_id = {uid}")
         .scalar::<i64>().await.ok().flatten().unwrap_or(0);
@@ -201,9 +201,9 @@ pub async fn dashboard(session: Session, site: Section<Site>) -> laravel::Result
     let (brand, color, rtl) = panel_brand(&session).await;
     let (skills, portfolios, services, testimonials, blogs, experiences, achievements) =
         count_user_items(uid).await;
-    let followers = db::query!("SELECT COUNT(*) FROM user_followers WHERE following_id = {uid}")
+    let followers = db::query!("SELECT COUNT(*) FROM followers WHERE following_id = {uid}")
         .scalar::<i64>().await.ok().flatten().unwrap_or(0);
-    let followings = db::query!("SELECT COUNT(*) FROM user_followers WHERE follower_id = {uid}")
+    let followings = db::query!("SELECT COUNT(*) FROM followers WHERE follower_id = {uid}")
         .scalar::<i64>().await.ok().flatten().unwrap_or(0);
 
     let curr_memb = permissions::user_package(uid).await?;
@@ -556,7 +556,7 @@ async fn render_follow_list(session: Session, site: Section<Site>, followers: bo
     let rows = if followers {
         db::query!(
             "SELECT u.id, u.first_name, u.last_name, u.username, u.email \
-             FROM user_followers f INNER JOIN users u ON u.id = f.follower_id \
+             FROM followers f INNER JOIN users u ON u.id = f.follower_id \
              WHERE f.following_id = {uid} ORDER BY f.id DESC LIMIT 100"
         )
         .select_as::<FollowUserRow>()
@@ -564,7 +564,7 @@ async fn render_follow_list(session: Session, site: Section<Site>, followers: bo
     } else {
         db::query!(
             "SELECT u.id, u.first_name, u.last_name, u.username, u.email \
-             FROM user_followers f INNER JOIN users u ON u.id = f.following_id \
+             FROM followers f INNER JOIN users u ON u.id = f.following_id \
              WHERE f.follower_id = {uid} ORDER BY f.id DESC LIMIT 100"
         )
         .select_as::<FollowUserRow>()

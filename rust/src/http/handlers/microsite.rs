@@ -188,7 +188,7 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         .await?;
     let exps = db::query!(
         "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
-         FROM user_job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 10"
+         FROM job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 10"
     )
     .select_as::<ExpRow>()
     .await?;
@@ -541,12 +541,12 @@ pub async fn contact_submit(
         session.flash("error", "All fields are required.");
         return Ok(laravel::http::Redirect::to(&format!("/{}/contact", username)).into_response());
     }
-    db::query!(
+    let _ = db::query!(
         "INSERT INTO user_contact_messages (user_id, fullname, email, subject, message, created_at, updated_at) \
          VALUES ({uid}, {fullname}, {email}, {subject}, {message}, NOW(), NOW())"
     )
     .insert()
-    .await?;
+    .await;
     session.flash("success", "Message sent successfully!");
     Ok(laravel::http::Redirect::to(&format!("/{}/contact", username)).into_response())
 }

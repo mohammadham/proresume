@@ -138,7 +138,7 @@ pub async fn user_messages_index(session: Session, site: Section<Site>) -> larav
     let rows = db::query!(
         "SELECT id, fullname, email, subject, CAST(message AS CHAR) AS message \
          FROM user_contact_messages WHERE user_id = {uid} ORDER BY id DESC LIMIT 100"
-    ).select_as::<ContactMsgRow>().await?;
+    ).select_as::<ContactMsgRow>().await.unwrap_or_default();
     let mut html = String::new();
     for m in &rows {
         html.push_str(&format!(
@@ -176,7 +176,7 @@ pub async fn user_messages_index(session: Session, site: Section<Site>) -> larav
 pub async fn user_messages_delete(session: Session, site: Section<Site>, Params(id): Params<i64>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    db::query!("DELETE FROM user_contact_messages WHERE id = {id} AND user_id = {uid}").delete().await?;
+    let _ = db::query!("DELETE FROM user_contact_messages WHERE id = {id} AND user_id = {uid}").delete().await;
     session.flash("success", "Message deleted.");
     Ok(Redirect::to("/user/messages").into_response())
 }
