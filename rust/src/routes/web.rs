@@ -140,6 +140,9 @@ pub fn routes(route: &mut Router) {
         route.post("/testimonials/{id}/delete", admin_cms::testimonials_delete);
         route.get("/partners", admin_cms::partners_index);
         route.post("/partners/{id}/delete", admin_cms::partners_delete);
+        route.get("/processes", admin_cms::processes_index);
+        route.post("/processes/store", admin_cms::processes_store);
+        route.post("/processes/{id}/delete", admin_cms::processes_delete);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);

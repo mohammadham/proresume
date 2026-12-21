@@ -52,6 +52,14 @@ struct PartnerRow {
     serial_number: i64,
 }
 
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct ProcessRow {
+    id: i64,
+    title: Option<String>,
+    icon: Option<String>,
+    serial_number: i64,
+}
+
 async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow, Response> {
     let Some(aid) = session.get::<i64>("admin_id") else {
         return Err(Redirect::to(&format!("{}/admin/login", site.base_url())).into_response());
@@ -274,4 +282,68 @@ pub async fn partners_delete(session: Session, site: Section<Site>, Params(id): 
     db::query!("DELETE FROM partners WHERE id = {id}").delete().await?;
     session.flash("success", "Partner deleted.");
     Ok(Redirect::to("/admin/partners").into_response())
+}
+
+// ---------- Work Processes ----------
+
+pub async fn processes_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
+    let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
+    let (brand, color) = brand_info().await;
+    let csrf = session.token();
+    let rows = db::query!("SELECT id, title, icon, serial_number FROM processes ORDER BY serial_number ASC, id DESC")
+        .select_as::<ProcessRow>().await?;
+    let mut html = String::new();
+    for r in &rows {
+        html.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+            r.id,
+            esc(&r.title.clone().unwrap_or_default()),
+            esc(&r.icon.clone().unwrap_or_default()),
+            r.serial_number,
+            delete_btn(&format!("/admin/processes/{}/delete", r.id), &csrf),
+        ));
+    }
+    if html.is_empty() { html.push_str("<tr><td colspan=\"5\">No processes found.</td></tr>"); }
+    let body = format!(
+        r#"<div class="card"><h3>Add Process Step</h3>
+<form method="post" action="/admin/processes/store"><input type="hidden" name="_token" value="{csrf}">
+<div class="form-grid">
+  <div class="field"><label>Title *</label><input name="title" required></div>
+  <div class="field"><label>Icon Class</label><input name="icon" placeholder="fal fa-check"></div>
+  <div class="field"><label>Order</label><input type="number" name="serial_number" value="1"></div>
+</div><button class="btn" type="submit">Add Step</button></form></div>
+<div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Icon</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
+        csrf = esc(&csrf),
+    );
+    let nav = nav_for("processes");
+    Ok(render_panel(&PanelPage {
+        title: "Work Processes", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
+        rtl: false, base_color: &color, csrf: &csrf,
+        flash_success: session.get::<String>("success").as_deref(),
+        flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
+    }))
+}
+
+pub async fn processes_store(session: Session, site: Section<Site>, request: Request) -> laravel::Result<Response> {
+    if let Err(r) = require_admin(&session, &site).await { return Ok(r); }
+    let lid = default_lang_id().await;
+    let f = request.parse::<HashMap<String, String>>().unwrap_or_default();
+    let title = f.get("title").map(|s| s.trim()).unwrap_or("");
+    if title.is_empty() {
+        session.flash("error", "Title is required.");
+        return Ok(Redirect::to("/admin/processes").into_response());
+    }
+    let icon = f.get("icon").map(|s| s.trim()).unwrap_or("fal fa-check");
+    let serial: i64 = f.get("serial_number").and_then(|s| s.parse().ok()).unwrap_or(1);
+    db::query!("INSERT INTO processes (language_id, icon, title, serial_number) VALUES ({lid}, {icon}, {title}, {serial})")
+        .insert().await?;
+    session.flash("success", "Process step added.");
+    Ok(Redirect::to("/admin/processes").into_response())
+}
+
+pub async fn processes_delete(session: Session, site: Section<Site>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    if let Err(r) = require_admin(&session, &site).await { return Ok(r); }
+    db::query!("DELETE FROM processes WHERE id = {id}").delete().await?;
+    session.flash("success", "Process step deleted.");
+    Ok(Redirect::to("/admin/processes").into_response())
 }

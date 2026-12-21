@@ -369,3 +369,6 @@
 - ویژگی‌ها: `GET /admin/features`، `POST /admin/features/store` و `POST /admin/features/{id}/delete`.
 - نظرات مشتریان: `GET /admin/testimonials` و `POST /admin/testimonials/{id}/delete`.
 - همکاران: `GET /admin/partners` و `POST /admin/partners/{id}/delete`.
+
+## ۳۶. مدیریت مراحل کار صفحه اصلی در پنل ادمین (`admin_cms.rs`)
+- مراحل کار: `GET /admin/processes`، `POST /admin/processes/store` و `POST /admin/processes/{id}/delete`.
