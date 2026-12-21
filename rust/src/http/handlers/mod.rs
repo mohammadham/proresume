@@ -1,3 +1,4 @@
+pub mod admin_panel;
 pub mod api_v1;
 pub mod assets;
 pub mod auth;

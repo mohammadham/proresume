@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, auth, checkout, cron, front_api, gateways, misc, spa, user_panel};
+use crate::http::handlers::{admin_panel, assets, auth, checkout, cron, front_api, gateways, misc, spa, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -43,6 +43,23 @@ pub fn routes(route: &mut Router) {
     route.post("/forgot", auth::send_reset_link);
     route.get("/subcheck", cron::subcheck);
     route.get("/check-payment", cron::check_payment);
+
+    // ---------- Admin Panel (SSR, zero Node dependency) ----------
+    route.get("/admin", admin_panel::login_form);
+    route.prefix("/admin").group(|route| {
+        route.get("/login", admin_panel::login_form);
+        route.post("/login", admin_panel::login_submit);
+        route.get("/logout", admin_panel::logout);
+        route.get("/dashboard", admin_panel::dashboard);
+        route.get("/register-user", admin_panel::users_list);
+        route.post("/register-user/{id}/status", admin_panel::user_toggle_status);
+        route.get("/packages", admin_panel::packages_list);
+        route.get("/payment-log", admin_panel::payment_log);
+        route.get("/gateways", admin_panel::gateways_list);
+        route.get("/coupons", admin_panel::coupons_list);
+        route.get("/languages", admin_panel::languages_list);
+        route.get("/subscribers", admin_panel::subscribers_list);
+    });
 
     // ---------- Web routes of the PHP reference that the SPA shares ----------
     route.get("/check/{username}/username", front_api::check_username);

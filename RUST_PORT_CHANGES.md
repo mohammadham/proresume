@@ -268,3 +268,11 @@
   - `GET /user/follower-list` و `GET /user/following-list`
 - **تطابق ریدایرکت ورود (`checkout.rs`):** پیش‌فرض ریدایرکت پس از ورود موفق به `/user/dashboard` (مطابق Laravel) برگردانده شد.
 - **تست واحد:** تست‌های `esc_neutralizes_html_special_chars` و `validate_profile_update_requires_core_fields` اضافه شدند؛ مجموع تست‌ها: **13 passed; 0 failed**.
+
+## ۲۲. هسته پنل ادمین SSR (`admin_panel.rs`)
+- **احراز هویت مستقل ادمین (`admin_id` روی جدول `admins`):** `GET /admin`، `GET /admin/login`، `POST /admin/login` (بررسی bcrypt و `session.regenerate()`) و `GET /admin/logout`.
+- **صفحات مدیریت SSR (بدون نیاز به Node/React):**
+  - `GET /admin/dashboard` (KPIهای کل پلتفرم + ۱۰ عضویت اخیر)
+  - `GET /admin/register-user` و `POST /admin/register-user/{id}/status` (لیست کاربران و مسدود/فعال‌سازی)
+  - `GET /admin/packages`، `GET /admin/payment-log`، `GET /admin/gateways`، `GET /admin/coupons`، `GET /admin/languages` و `GET /admin/subscribers`
+- **تست واحد:** افزودن `validate_admin_login_requires_both_fields`؛ مجموع تست‌ها: **14 passed; 0 failed**.
