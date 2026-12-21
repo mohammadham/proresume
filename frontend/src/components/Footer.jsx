@@ -153,19 +153,22 @@ function WatermarkBadge({ wm }) {
 function EnamadSeal({ enamad }) {
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
-  const q = `id=${encodeURIComponent(enamad.site_id)}${enamad.code ? `&Code=${encodeURIComponent(enamad.code)}` : ''}&type=${encodeURIComponent(enamad.logo_type || 'auto')}`;
+  const q = `id=${encodeURIComponent(enamad.site_id)}${enamad.code ? `&Code=${encodeURIComponent(enamad.code)}` : ''}`;
+  const logoQ = `${q}&type=${encodeURIComponent(enamad.logo_type || 'auto')}`;
   return (
     <a
       className="pr-enamad-box"
-      href={`https://trustseal.enamad.ir/verify?${q}`}
+      href={`https://trustseal.enamad.ir/?${q}`}
       target="_blank"
       rel="noopener noreferrer"
+      referrerPolicy="origin"
       title="نماد اعتماد الکترونیک"
     >
       <img
-        src={`https://trustseal.enamad.ir/logo.aspx?${q}`}
+        src={`https://trustseal.enamad.ir/logo.aspx?${logoQ}`}
         alt="نماد اعتماد الکترونیک"
         loading="lazy"
+        referrerPolicy="origin"
         onError={() => setHidden(true)}
       />
       <span>نماد اعتماد الکترونیک</span>

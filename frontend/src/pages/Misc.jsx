@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, routeUrl, absoluteUrl, csrfHeader } from '../api';
-import { themeEnhance } from '../theme';
+import { api, routeUrl, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 import { UserCard } from './Home';
@@ -18,7 +17,13 @@ export function Contact() {
       .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout title="Contact" breadcrumbTitle="Contact"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="Contact" breadcrumbTitle="Contact">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   function submit(e) {
     e.preventDefault();
@@ -44,84 +49,75 @@ export function Contact() {
 
   return (
     <Layout title="Contact" breadcrumbTitle="Contact">
-      <section className="contacts-section pt-120 pb-120">
-        <div className="container">
-          <div className="row">
-            <div className="col-lg-5">
-              <div className="contact-information">
-                <div className="info-box">
-                  <ul className="info-box-list">
-                    <li>
-                      <div className="contact-info-title mb-3">
-                        <i className="fas fa-map-marker-alt" />
-                        {t('Address')} :
-                      </div>
-                      {(page.addresses || []).map((address, i) => (
-                        <p key={i}><i className="fas fa-map-pin" /> {address}</p>
-                      ))}
-                    </li>
-                    <li>
-                      <div className="contact-info-title mb-3">
-                        <i className="fas fa-phone" />
-                        {t('Call Us')} :
-                      </div>
-                      {(page.phones || []).map((phone, i) => (
-                        <p key={i}><i className="fas fa-mobile-alt" /> {phone}</p>
-                      ))}
-                    </li>
-                    <li>
-                      <div className="contact-info-title mb-3">
-                        <i className="fas fa-envelope" />
-                        {t('Email Us')} :
-                      </div>
-                      {(page.mails || []).map((mail, i) => (
-                        <p key={i}><i className="fas fa-paper-plane" /> {mail}</p>
-                      ))}
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-            <div className="col-lg-7">
-              <div className="contact-form">
-                <h3 className="mb-4">{page.contact_text}</h3>
-                <form onSubmit={submit} encType="multipart/form-data">
-                  <div className="row">
-                    <div className="col-lg-6">
-                      <div className="form_group mb-5">
-                        <input type="text" className="form_control" placeholder={t('Full Name')} name="name" required />
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group mb-5">
-                        <input type="email" className="form_control" placeholder={t('Email Address')} name="email" required />
-                      </div>
-                    </div>
-                    <div className="col-lg-12">
-                      <div className="form_group mb-5">
-                        <input type="text" className="form_control" placeholder={t('Subject')} name="subject" required />
-                      </div>
-                    </div>
-                    <div className="col-lg-12">
-                      <div className="form_group mb-5">
-                        <textarea className="form_control" placeholder={t('Message')} name="message" required />
-                      </div>
-                    </div>
-                    {Number(bs.is_recaptcha) === 1 && (
-                      <div className="col-lg-12">
-                        <div className="form_group">
-                          <Recaptcha siteKey={bs.recaptcha_site_key} />
-                        </div>
-                      </div>
-                    )}
-                    <div className="col-lg-12">
-                      <div className="form_group">
-                        <button className="main-btn" disabled={sending}>{t('Submit')}</button>
-                      </div>
+      <section className="pr-section">
+        <div className="pr-container">
+          <div className="pr-contact-grid">
+            <div className="pr-card">
+              <div className="pr-info-group">
+                {(page.addresses || []).length > 0 && (
+                  <div className="pr-info-item">
+                    <div className="pr-info-icon"><i className="fas fa-map-marker-alt" /></div>
+                    <div>
+                      <h4>{t('Address')}</h4>
+                      {page.addresses.map((address, i) => <p key={i}>{address}</p>)}
                     </div>
                   </div>
-                </form>
+                )}
+                {(page.phones || []).length > 0 && (
+                  <div className="pr-info-item">
+                    <div className="pr-info-icon"><i className="fas fa-phone" /></div>
+                    <div>
+                      <h4>{t('Call Us')}</h4>
+                      {page.phones.map((phone, i) => <p key={i}>{phone}</p>)}
+                    </div>
+                  </div>
+                )}
+                {(page.mails || []).length > 0 && (
+                  <div className="pr-info-item">
+                    <div className="pr-info-icon"><i className="fas fa-envelope" /></div>
+                    <div>
+                      <h4>{t('Email Us')}</h4>
+                      {page.mails.map((mail, i) => <p key={i}>{mail}</p>)}
+                    </div>
+                  </div>
+                )}
               </div>
+            </div>
+
+            <div className="pr-card">
+              {page.contact_text && (
+                <h2 style={{ margin: '0 0 22px', fontSize: '1.35rem', fontWeight: 800, color: '#0f172a' }}>
+                  {page.contact_text}
+                </h2>
+              )}
+              <form onSubmit={submit} encType="multipart/form-data">
+                <div className="pr-form-row-2">
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="c-name">{t('Full Name')}</label>
+                    <input id="c-name" type="text" className="pr-input" name="name" placeholder={t('Full Name')} required />
+                  </div>
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="c-email">{t('Email Address')}</label>
+                    <input id="c-email" type="email" className="pr-input" name="email" placeholder={t('Email Address')} required />
+                  </div>
+                </div>
+                <div className="pr-field">
+                  <label className="pr-label" htmlFor="c-subject">{t('Subject')}</label>
+                  <input id="c-subject" type="text" className="pr-input" name="subject" placeholder={t('Subject')} required />
+                </div>
+                <div className="pr-field">
+                  <label className="pr-label" htmlFor="c-msg">{t('Message')}</label>
+                  <textarea id="c-msg" className="pr-textarea" name="message" placeholder={t('Message')} required />
+                </div>
+                {Number(bs.is_recaptcha) === 1 && (
+                  <div className="pr-field">
+                    <Recaptcha siteKey={bs.recaptcha_site_key} />
+                  </div>
+                )}
+                <button className="pr-btn pr-btn-primary pr-btn-lg" disabled={sending}>
+                  {sending ? t('Sending...') : t('Submit')}
+                </button>
+              </form>
             </div>
           </div>
         </div>
@@ -141,46 +137,55 @@ export function Faqs() {
       .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout title="FAQs" breadcrumbTitle="FAQs"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="FAQs" breadcrumbTitle="FAQs">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="FAQs" breadcrumbTitle="FAQs">
-      <section className="faqs-section pt-120 pb-80">
-        <div className="container">
-          <div className="row">
-            <div className="col-lg-2" />
-            <div className="col-lg-8">
-              <div className="faq-wrapper mb-40">
-                <div className="accordion" id="accordionExample">
-                  {(page.faqs || []).map((faq, key) => (
-                    <div className="card" key={key}>
-                      <a
-                        className="collapsed card-header"
-                        id={`heading${key}`}
-                        href="#"
-                        onClick={(e) => { e.preventDefault(); setOpenKey(openKey === key ? -1 : key); }}
-                        aria-expanded={openKey === key ? 'true' : 'false'}
-                        aria-controls={`collapse${key}`}
+      <section className="pr-section">
+        <div className="pr-container">
+          {(page.faqs || []).length === 0 ? (
+            <div className="pr-empty"><h3>{t('No FAQs found')}</h3></div>
+          ) : (
+            <div className="pr-faq-list">
+              {(page.faqs || []).map((faq, key) => {
+                const isOpen = openKey === key;
+                return (
+                  <div className={`pr-faq-item${isOpen ? ' is-open' : ''}`} key={key}>
+                    <button
+                      type="button"
+                      className="pr-faq-trigger"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenKey(isOpen ? -1 : key)}
+                    >
+                      <span>{faq.question}</span>
+                      <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 200ms ease', flexShrink: 0 }}
                       >
-                        {faq.question}
-                        <span className="toggle_btn" />
-                      </a>
-                      <div
-                        id={`collapse${key}`}
-                        className={`collapse${openKey === key ? ' show' : ''}`}
-                        data-parent="#accordionExample"
-                      >
-                        <div className="card-body">
-                          <p>{faq.answer}</p>
-                        </div>
+                        <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </button>
+                    {isOpen && (
+                      <div className="pr-faq-body">
+                        <p style={{ margin: 0 }}>{faq.answer}</p>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-            <div className="col-lg-2" />
-          </div>
+          )}
         </div>
       </section>
     </Layout>
@@ -188,7 +193,6 @@ export function Faqs() {
 }
 
 export function DynamicPage() {
-  const { data, t } = useBootstrap();
   const [page, setPage] = useState(null);
   const slug = window.location.pathname.split('/').filter(Boolean).pop();
 
@@ -198,13 +202,19 @@ export function DynamicPage() {
       .then((d) => setPage(d));
   }, [slug]);
 
-  if (!page) return <Layout breadcrumbTitle="&nbsp;"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout breadcrumbTitle="&nbsp;">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title={page.page.name} breadcrumbTitle={page.page.name}>
-      <section className="faqs-section pt-120 pb-80">
-        <div className="container">
-          <div className="summernote-content">
+      <section className="pr-section">
+        <div className="pr-container">
+          <div className="pr-card pr-prose summernote-content">
             <div dangerouslySetInnerHTML={{ __html: page.page.body || '' }} />
           </div>
         </div>
@@ -214,7 +224,7 @@ export function DynamicPage() {
 }
 
 export function Users() {
-  const { data, t } = useBootstrap();
+  const { t } = useBootstrap();
   const [page, setPage] = useState(null);
   const [search, setSearch] = useState('');
   const [designation, setDesignation] = useState('');
@@ -227,7 +237,7 @@ export function Users() {
     setLocation(params.get('location') || '');
     fetch(api(`/api/front/users?${params.toString()}`), { credentials: 'same-origin' })
       .then((r) => r.json())
-      .then((d) => { setPage(d); setTimeout(themeEnhance, 0); });
+      .then((d) => setPage(d));
   }, []);
 
   function submit(e) {
@@ -239,70 +249,47 @@ export function Users() {
     window.location.href = routeUrl('/users') + (params.toString() ? `?${params.toString()}` : '');
   }
 
-  if (!page) return <Layout title="All Profiles" breadcrumbTitle="Profiles"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="All Profiles" breadcrumbTitle="Profiles">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="All Profiles" breadcrumbTitle="Profiles">
-      <section className="saas-featured-users pt-120 pb-80">
-        <div className="container">
-          <div className="search-filter mb-30">
-            <form onSubmit={submit}>
-              <div className="row align-items-center">
-                <div className="col-lg-4">
-                  <div className="search-box">
-                    <input type="text" className="form_control" placeholder={t('Search by first name, last name, username')} name="search" value={search} onChange={(e) => setSearch(e.target.value)} />
-                  </div>
-                </div>
-                <div className="col-lg-4">
-                  <div className="search-box">
-                    <input type="text" className="form_control" placeholder={t('Search by designation')} name="designation" value={designation} onChange={(e) => setDesignation(e.target.value)} />
-                  </div>
-                </div>
-                <div className="col-lg-3">
-                  <div className="search-box">
-                    <input type="text" className="form_control" placeholder={`${t('Search by city')} / ${t('Country')}`} name="location" value={location} onChange={(e) => setLocation(e.target.value)} />
-                  </div>
-                </div>
-                <div className="col-lg-1">
-                  <div className="search-box">
-                    <button type="submit" className="main-btn">{t('Submit')}</button>
-                  </div>
-                </div>
-              </div>
-            </form>
-          </div>
-          <div className="row">
-            {(page.users || []).length === 0 ? (
-              <div className="bg-light text-center py-5 d-block w-100">
-                <h3>{t('NO PROFILE FOUND')}</h3>
-              </div>
-            ) : (
-              (page.users || []).map((u) => (
-                <div className="col-lg-4 col-md-6 col-sm-12" key={u.id}>
-                  <UserCard u={u} t={t} />
-                </div>
-              ))
-            )}
-          </div>
-          {page.last_page > 1 && (
-            <div className="row">
-              <div className="col-lg-12">
-                <div className="saas-pagination text-center d-flex justify-content-center">
-                  <ul className="pagination">
-                    {Array.from({ length: page.last_page }, (_, i) => i + 1).map((n) => (
-                      <li className={`page-item${n === page.current_page ? ' active' : ''}`} key={n}>
-                        <a
-                          className="page-link"
-                          href={routeUrl('/users') + `?page=${n}${search ? `&search=${encodeURIComponent(search)}` : ''}${designation ? `&designation=${encodeURIComponent(designation)}` : ''}${location ? `&location=${encodeURIComponent(location)}` : ''}`}
-                        >
-                          {n}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
+      <section className="pr-section">
+        <div className="pr-container">
+          <form className="pr-search-bar" onSubmit={submit}>
+            <input type="text" className="pr-input" placeholder={t('Search by first name, last name, username')} name="search" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <input type="text" className="pr-input" placeholder={t('Search by designation')} name="designation" value={designation} onChange={(e) => setDesignation(e.target.value)} />
+            <input type="text" className="pr-input" placeholder={`${t('Search by city')} / ${t('Country')}`} name="location" value={location} onChange={(e) => setLocation(e.target.value)} />
+            <button type="submit" className="pr-btn pr-btn-primary">{t('Submit')}</button>
+          </form>
+
+          {(page.users || []).length === 0 ? (
+            <div className="pr-empty"><h3>{t('NO PROFILE FOUND')}</h3></div>
+          ) : (
+            <div className="pr-grid-3">
+              {(page.users || []).map((u) => (
+                <UserCard key={u.id} u={u} t={t} />
+              ))}
             </div>
+          )}
+
+          {page.last_page > 1 && (
+            <ul className="pr-pagination">
+              {Array.from({ length: page.last_page }, (_, i) => i + 1).map((n) => (
+                <li className={n === page.current_page ? 'is-active' : ''} key={n}>
+                  <a
+                    href={routeUrl('/users') + `?page=${n}${search ? `&search=${encodeURIComponent(search)}` : ''}${designation ? `&designation=${encodeURIComponent(designation)}` : ''}${location ? `&location=${encodeURIComponent(location)}` : ''}`}
+                  >
+                    {n}
+                  </a>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       </section>

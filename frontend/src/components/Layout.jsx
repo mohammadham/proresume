@@ -8,41 +8,28 @@ import { Footer } from './Footer';
 
 function DefaultBreadcrumb() {
   return (
-    <section className="breadcrumbs-section bg_cover lazy" data-bg={absoluteUrl('assets/front/img/breadcrumb-1.jpg')}>
-      <div className="container">
-        <div className="row justify-content-center">
-          <div className="col-lg-12">
-            <div className="breadcrumbs-content text-center">
-              <h1>&nbsp;</h1>
-              <ul className="breadcrumbs-link">
-                <li><a href={routeUrl('/')}>Home</a></li>
-                <li className="active">&nbsp;</li>
-              </ul>
-            </div>
-          </div>
-        </div>
+    <section className="pr-breadcrumb">
+      <div className="pr-container">
+        <h1>&nbsp;</h1>
+        <ul className="pr-breadcrumb-list">
+          <li><a href={routeUrl('/')}>Home</a></li>
+        </ul>
       </div>
     </section>
   );
 }
 
 export function Breadcrumbs({ title, link }) {
-  const { data, t } = useBootstrap();
-  const bs = data.bs || {};
+  const { t } = useBootstrap();
   return (
-    <section className="breadcrumbs-section bg_cover lazy" data-bg={absoluteUrl(`assets/front/img/${bs.breadcrumb || 'breadcrumb-1.jpg'}`)}>
-      <div className="container">
-        <div className="row justify-content-center">
-          <div className="col-lg-12">
-            <div className="breadcrumbs-content text-center">
-              <h1>{t(title)}</h1>
-              <ul className="breadcrumbs-link">
-                <li><a href={routeUrl('/')}>{t('Home')}</a></li>
-                <li className="active">{t(link || title)}</li>
-              </ul>
-            </div>
-          </div>
-        </div>
+    <section className="pr-breadcrumb">
+      <div className="pr-container">
+        <h1>{t(title)}</h1>
+        <ul className="pr-breadcrumb-list">
+          <li><a href={routeUrl('/')}>{t('Home')}</a></li>
+          <li className="pr-breadcrumb-sep">/</li>
+          <li className="is-active">{t(link || title)}</li>
+        </ul>
       </div>
     </section>
   );

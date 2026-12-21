@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { api, routeUrl, absoluteUrl } from '../api';
+import { api } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 import { PricingTabs } from './Home';
 
 export function Pricing() {
-  const { data, t } = useBootstrap();
+  const { t } = useBootstrap();
   const [page, setPage] = useState(null);
 
   useEffect(() => {
@@ -14,12 +14,18 @@ export function Pricing() {
       .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout title="Pricing" breadcrumbTitle="Pricing"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="Pricing" breadcrumbTitle="Pricing">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="Pricing" breadcrumbTitle="Pricing">
-      <section className="saas-pricing pricing-page pt-110 pb-120">
-        <div className="container">
+      <section className="pr-section">
+        <div className="pr-container">
           <PricingTabs terms={page.terms} packages={page.packages} t={t} be={page.bex || {}} />
         </div>
       </section>

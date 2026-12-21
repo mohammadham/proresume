@@ -1,17 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, routeUrl, csrfHeader } from '../api';
+import { api, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 
 export function Checkout() {
-  const { data, t } = useBootstrap();
+  const { t } = useBootstrap();
   const [page, setPage] = useState(null);
   const [errors, setErrors] = useState({});
   const [selectedMethod, setSelectedMethod] = useState('');
   const [instructions, setInstructions] = useState(null);
   const [receiptRequired, setReceiptRequired] = useState(false);
   const [stripeReady, setStripeReady] = useState(false);
-  const [anetReady, setAnetReady] = useState(false);
+  const [, setAnetReady] = useState(false);
   const [anetErrors, setAnetErrors] = useState([]);
   const [stripeError, setStripeError] = useState('');
   const stripeRef = useRef(null);
@@ -26,7 +26,6 @@ export function Checkout() {
 
   const isFree = page && (page.status === 'trial' || page.coupon_amount >= page.package.price);
 
-  // Load the Stripe / Accept.js scripts once the summary is known.
   useEffect(() => {
     if (!page) return undefined;
     if (page.stripe_key) {
@@ -44,7 +43,6 @@ export function Checkout() {
     return undefined;
   }, [page]);
 
-  // Mount the Stripe card element.
   useEffect(() => {
     if (!stripeReady || !stripeRef.current || cardRef.current || !window.Stripe) return;
     const stripe = window.Stripe(page.stripe_key);
@@ -52,20 +50,31 @@ export function Checkout() {
     cardRef.current = elements.create('card', {
       style: {
         base: {
-          iconColor: '#454545', color: '#454545', fontWeight: 500, lineHeight: '50px',
-          fontSmoothing: 'antialiased', backgroundColor: '#f2f2f2',
-          ':-webkit-autofill': { color: '#454545' },
-          '::placeholder': { color: '#454545' },
+          iconColor: '#0f172a',
+          color: '#0f172a',
+          fontWeight: 500,
+          lineHeight: '44px',
+          fontSmoothing: 'antialiased',
         },
       },
     });
     cardRef.current.mount(stripeRef.current);
   }, [stripeReady, page]);
 
-  if (!page) return <Layout title="Checkout" breadcrumbTitle="Checkout"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="Checkout" breadcrumbTitle="Checkout">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
   if (page.redirect) {
     window.location.href = page.redirect;
-    return <Layout title="Checkout" breadcrumbTitle="Checkout"><div style={{ minHeight: '60vh' }} /></Layout>;
+    return (
+      <Layout title="Checkout" breadcrumbTitle="Checkout">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
   }
 
   const pkg = page.package;
@@ -82,9 +91,9 @@ export function Checkout() {
     return pkg.price_formatted.replace(String(pkg.price), String(pkg.price - page.coupon_amount));
   }
 
-  function applyCoupon(e) {
-    e.preventDefault();
-    const code = e.target.closest('.input-group').querySelector("input[name='coupon']").value;
+  function applyCoupon() {
+    const input = formRef.current?.querySelector("input[name='coupon']");
+    const code = input ? input.value : '';
     const fd = new FormData();
     fd.append('coupon', code);
     fd.append('package_id', pkg.id);
@@ -156,14 +165,7 @@ export function Checkout() {
       };
       window.Accept.dispatchData(secureData, (response) => {
         if (response.messages.resultCode === 'Error') {
-          const translations = {
-            'Please provide valid credit card number.': t('Please provide valid credit card number'),
-            'Please provide valid expiration year.': t('Please provide valid expiration year'),
-            'Please provide valid expiration month.': t('Please provide valid expiration month'),
-            'Expiration date must be in the future.': t('Expiration date must be in the future'),
-            'Please provide valid CVV.': t('Please provide valid CVV'),
-          };
-          setAnetErrors(response.messages.message.map((m) => translations[m.text] || m.text));
+          setAnetErrors(response.messages.message.map((m) => m.text));
           return;
         }
         fd.set('opaqueDataDescriptor', response.opaqueData.dataDescriptor);
@@ -175,243 +177,158 @@ export function Checkout() {
     }
   }
 
-  const err = (field) => errors[field] && <span className="error"><strong>{errors[field][0]}</strong></span>;
+  const err = (field) => errors[field] && <p className="pr-field-error">{errors[field][0]}</p>;
 
   return (
     <Layout title="Checkout" breadcrumbTitle="Checkout">
-      <link rel="stylesheet" href={api('/assets/front/css/checkout.css')} />
-      <section className="saas_checkout pt-150 pb-110">
-        <div className="container">
+      <section className="pr-section">
+        <div className="pr-container">
           <form ref={formRef} onSubmit={submit} encType="multipart/form-data" id="my-checkout-form">
-            <div className="row">
-              <div className="col-lg-6">
-                <div className="section_title mb-30">
-                  <h3>{t('Billing Details')}</h3>
-                </div>
-                <div className="billing_form mb-40">
-                  <div className="row">
-                    <input type="hidden" name="username" value={page.username} />
-                    <input type="hidden" name="password" value={page.password} />
-                    <input type="hidden" name="package_type" value={page.status} />
-                    <input type="hidden" name="email" value={page.email} />
-                    <input type="hidden" name="price" value={page.status === 'trial' ? 0 : pkg.price - page.coupon_amount} />
-                    <input type="hidden" name="package_id" value={page.id} />
-                    <input type="hidden" name="payment_method" id="payment" value={selectedMethod} />
-                    <input type="hidden" name="trial_days" id="trial_days" value={pkg.trial_days} />
-                    <input type="hidden" name="start_date" value={page.start_date} />
-                    <input type="hidden" name="expire_date" value={page.expire_date} />
+            <input type="hidden" name="username" value={page.username} />
+            <input type="hidden" name="password" value={page.password} />
+            <input type="hidden" name="package_type" value={page.status} />
+            <input type="hidden" name="email" value={page.email} />
+            <input type="hidden" name="price" value={page.status === 'trial' ? 0 : pkg.price - page.coupon_amount} />
+            <input type="hidden" name="package_id" value={page.id} />
+            <input type="hidden" name="payment_method" id="payment" value={selectedMethod} />
+            <input type="hidden" name="trial_days" id="trial_days" value={pkg.trial_days} />
+            <input type="hidden" name="start_date" value={page.start_date} />
+            <input type="hidden" name="expire_date" value={page.expire_date} />
 
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="first_name">{t('First Name')}*</label>
-                        <input id="first_name" type="text" className="form_control" name="first_name" placeholder={t('First Name')} required />
-                        {err('first_name')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="last_name">{t('Last Name')}*</label>
-                        <input id="last_name" type="text" className="form_control" name="last_name" placeholder={t('Last Name')} required />
-                        {err('last_name')}
-                      </div>
-                    </div>
-                    <div className="col-lg-12">
-                      <div className="form_group">
-                        <label htmlFor="phone">{t('Phone Number')}*</label>
-                        <input id="phone" type="text" className="form_control" name="phone" placeholder={t('Phone Number')} required />
-                        {err('phone')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="email">{t('Email Address')}*</label>
-                        <input id="email" type="email" className="form_control" name="email" value={page.email} disabled readOnly />
-                        {err('email')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="company_name">{t('Company Name')}</label>
-                        <input id="company_name" type="text" className="form_control" name="company_name" placeholder={t('Company Name')} />
-                        {err('company_name')}
-                      </div>
-                    </div>
-                    <div className="col-lg-12">
-                      <div className="form_group">
-                        <label htmlFor="address">{t('Street Address')}</label>
-                        <input id="address" type="text" className="form_control" name="address" placeholder={t('Street Address')} />
-                        {err('address')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="city">{t('City')} *</label>
-                        <input id="city" type="text" className="form_control" name="city" placeholder={t('City')} required />
-                        {err('city')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="district">{t('State')}</label>
-                        <input id="district" type="text" className="form_control" name="district" placeholder={t('State')} />
-                        {err('district')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="post_code">{t('Postcode/Zip')}</label>
-                        <input id="post_code" type="text" className="form_control" name="post_code" placeholder={t('Post Code')} />
-                        {err('post_code')}
-                      </div>
-                    </div>
-                    <div className="col-lg-6">
-                      <div className="form_group">
-                        <label htmlFor="country">{t('Country')} *</label>
-                        <input id="country" type="text" className="form_control" name="country" placeholder={t('Country')} required />
-                        {err('country')}
-                      </div>
-                    </div>
+            <div className="pr-checkout-grid">
+              <div className="pr-card">
+                <h3 style={{ margin: '0 0 22px', fontSize: '1.25rem', fontWeight: 800 }}>{t('Billing Details')}</h3>
+                <div className="pr-form-row-2">
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="first_name">{t('First Name')} *</label>
+                    <input id="first_name" type="text" className="pr-input" name="first_name" required />
+                    {err('first_name')}
+                  </div>
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="last_name">{t('Last Name')} *</label>
+                    <input id="last_name" type="text" className="pr-input" name="last_name" required />
+                    {err('last_name')}
+                  </div>
+                </div>
+                <div className="pr-field">
+                  <label className="pr-label" htmlFor="phone">{t('Phone Number')} *</label>
+                  <input id="phone" type="text" className="pr-input" name="phone" required />
+                  {err('phone')}
+                </div>
+                <div className="pr-form-row-2">
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="email">{t('Email Address')} *</label>
+                    <input id="email" type="email" className="pr-input" name="email" value={page.email} disabled readOnly />
+                  </div>
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="company_name">{t('Company Name')}</label>
+                    <input id="company_name" type="text" className="pr-input" name="company_name" />
+                  </div>
+                </div>
+                <div className="pr-field">
+                  <label className="pr-label" htmlFor="address">{t('Street Address')}</label>
+                  <input id="address" type="text" className="pr-input" name="address" />
+                </div>
+                <div className="pr-form-row-2">
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="city">{t('City')} *</label>
+                    <input id="city" type="text" className="pr-input" name="city" required />
+                    {err('city')}
+                  </div>
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="district">{t('State')}</label>
+                    <input id="district" type="text" className="pr-input" name="district" />
+                  </div>
+                </div>
+                <div className="pr-form-row-2">
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="post_code">{t('Postcode/Zip')}</label>
+                    <input id="post_code" type="text" className="pr-input" name="post_code" />
+                  </div>
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="country">{t('Country')} *</label>
+                    <input id="country" type="text" className="pr-input" name="country" required />
+                    {err('country')}
                   </div>
                 </div>
               </div>
 
-              <div className="col-lg-6">
-                <div className="order_wrap_box mb-40">
-                  <div id="couponReload">
-                    <div className="order_product_info mb-30 mt-30">
-                      <h3>{t('Package Summary')}</h3>
-                      <div className="order_list_info">
-                        <ul>
-                          <li>{t('Package')} <span>{pkg.title}</span></li>
-                          <li>{t('Start Date')} <span>{page.start_date}</span></li>
-                          <li>{t('Expiry Date')} <span>{page.status === 'trial' || pkg.term !== 'lifetime' ? page.expire_date : t('Lifetime')}</span></li>
-                        </ul>
-                      </div>
-                      <div className="order_list_bottom">
-                        <ul>
-                          <li><span>{t('Total')}</span></li>
-                          <li>
-                            <span className="price">{freePrice()}</span>
-                          </li>
-                        </ul>
-                      </div>
+              <div className="pr-card">
+                <h3 style={{ margin: '0 0 18px', fontSize: '1.25rem', fontWeight: 800 }}>{t('Package Summary')}</h3>
+                <ul className="pr-summary-list">
+                  <li><span>{t('Package')}</span><strong>{pkg.title}</strong></li>
+                  <li><span>{t('Start Date')}</span><strong>{page.start_date}</strong></li>
+                  <li><span>{t('Expiry Date')}</span><strong>{page.status === 'trial' || pkg.term !== 'lifetime' ? page.expire_date : t('Lifetime')}</strong></li>
+                  {page.coupon_applied && (
+                    <>
+                      <li><span>{t('Package Price')}</span><strong>{freePrice()}</strong></li>
+                      <li><span>{t('Discount')}</span><strong style={{ color: '#059669' }}>- {page.coupon_amount}</strong></li>
+                    </>
+                  )}
+                </ul>
+                <div className="pr-summary-total">
+                  <span>{t('Total')}</span>
+                  <span>{page.coupon_applied ? totalAfterDiscount() : freePrice()}</span>
+                </div>
+
+                {pkg.price > 0 && page.status !== 'trial' && (
+                  page.coupon_applied ? (
+                    <div className="pr-alert-ok">{t('Coupon already applied')}</div>
+                  ) : (
+                    <div className="pr-coupon-row">
+                      <input type="text" className="pr-input" name="coupon" placeholder={t('Enter Coupon Code Here')} />
+                      <button type="button" className="pr-btn pr-btn-secondary" onClick={applyCoupon}>{t('Apply')}</button>
                     </div>
+                  )
+                )}
 
-                    {page.coupon_applied && (
-                      <React.Fragment>
-                        <li>
-                          <span>{t('Package Price')}</span>
-                          <span className="price">{freePrice()}</span>
-                        </li>
-                        <li>
-                          <span>{t('Discount')}</span>
-                          <span className="price text-success">- {page.coupon_amount}</span>
-                        </li>
-                        <li className="border-0">
-                          <span>{t('Total')}</span>
-                          <span className="price">{totalAfterDiscount()}</span>
-                        </li>
-                      </React.Fragment>
-                    )}
-
-                    {pkg.price > 0 && page.status !== 'trial' && (
-                      page.coupon_applied ? (
-                        <div className="alert alert-success">{t('Coupon already applied')}</div>
-                      ) : (
-                        <div className="row">
-                          <div className="col-12">
-                            <div className="input-group mb-3">
-                              <input type="text" className="form-control form-control-lg" name="coupon" placeholder={t('Enter Coupon Code Here')} />
-                              <div className="input-group-append">
-                                <span className="input-group-text coupon-apply" id="basic-addon2" onClick={applyCoupon}>{t('Apply')}</span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    )}
-
-                    {!isFree && (
-                      <div className="order_payment_box">
-                        <h3>{t('Payment Method')}</h3>
-                        <div className="form_group">
-                          <select id="payment-gateway" className="selected-payment-gateway" value={selectedMethod} onChange={changeMethod}>
-                            <option value="" selected disabled>{t('Choose an option')}</option>
-                            {(page.payment_methods || []).map((name) => (
-                              <option key={name} value={name}>{t(name)}</option>
-                            ))}
-                          </select>
-                          {err('payment_method')}
-                        </div>
-                      </div>
-                    )}
+                {!isFree && (
+                  <div className="pr-field">
+                    <label className="pr-label" htmlFor="payment-gateway">{t('Payment Method')}</label>
+                    <select id="payment-gateway" className="pr-select" value={selectedMethod} onChange={changeMethod}>
+                      <option value="" disabled>{t('Choose an option')}</option>
+                      {(page.payment_methods || []).map((name) => (
+                        <option key={name} value={name}>{t(name)}</option>
+                      ))}
+                    </select>
+                    {err('payment_method')}
                   </div>
+                )}
 
-                  {selectedMethod === 'Stripe' && (
-                    <React.Fragment>
-                      <div id="stripe-element" style={{ marginTop: 70 }} className="mb-2" ref={stripeRef} />
-                      <div id="stripe-errors" className="pb-2" role="alert">{stripeError}</div>
-                    </React.Fragment>
-                  )}
+                {selectedMethod === 'Stripe' && (
+                  <div className="pr-field">
+                    <div id="stripe-element" ref={stripeRef} className="pr-input" />
+                    {stripeError && <p className="pr-field-error">{stripeError}</p>}
+                  </div>
+                )}
 
-                  {selectedMethod === 'Authorize.net' && (
-                    <div className="row gateway-details py-3" id="tab-anet">
-                      <div className="col-lg-6">
-                        <div className="form_group mb-3">
-                          <input className="form_control" type="text" id="anetCardNumber" placeholder={t('Card Number')} />
-                        </div>
-                      </div>
-                      <div className="col-lg-6 mb-3">
-                        <div className="form_group">
-                          <input className="form_control" type="text" id="anetExpMonth" placeholder={t('Expire Month')} />
-                        </div>
-                      </div>
-                      <div className="col-lg-6">
-                        <div className="form_group">
-                          <input className="form_control" type="text" id="anetExpYear" placeholder={t('Expire Year')} />
-                        </div>
-                      </div>
-                      <div className="col-lg-6">
-                        <div className="form_group">
-                          <input className="form_control" type="text" id="anetCardCode" placeholder={t('Card Code')} />
-                        </div>
-                      </div>
-                      {anetErrors.length > 0 && (
-                        <ul id="anetErrors">
-                          {anetErrors.map((e2, i) => <li className="text-danger" key={i}>{e2}</li>)}
-                        </ul>
-                      )}
-                    </div>
-                  )}
+                {selectedMethod === 'Authorize.net' && (
+                  <div className="pr-form-row-2">
+                    <input className="pr-input" type="text" id="anetCardNumber" placeholder={t('Card Number')} />
+                    <input className="pr-input" type="text" id="anetExpMonth" placeholder={t('Expire Month')} />
+                    <input className="pr-input" type="text" id="anetExpYear" placeholder={t('Expire Year')} />
+                    <input className="pr-input" type="text" id="anetCardCode" placeholder={t('Card Code')} />
+                    {anetErrors.map((e2, i) => <p className="pr-field-error" key={i}>{e2}</p>)}
+                  </div>
+                )}
 
-                  <div>
-                    <div id="instructions">
-                      {instructions && (
-                        <React.Fragment>
-                          <div className="gateway-desc" dangerouslySetInnerHTML={{ __html: instructions.instructions || '' }} />
-                          {instructions.description != null && (
-                            <div className="gateway-desc"><p>{instructions.description}</p></div>
-                          )}
-                          {instructions.is_receipt === 1 && (
-                            <div className="form-element mb-2">
-                              <label>{t('Receipt')}<span>*</span></label>
-                              <br />
-                              <input type="file" name="receipt" className="file-input" required />
-                              <p className="mb-0 text-warning">** {t('Receipt image must be')} .jpg / .jpeg / .png</p>
-                            </div>
-                          )}
-                        </React.Fragment>
-                      )}
-                    </div>
+                {instructions && (
+                  <div style={{ marginBottom: 16 }}>
+                    <div className="pr-prose" dangerouslySetInnerHTML={{ __html: instructions.instructions || '' }} />
+                    {instructions.description != null && <p className="pr-prose">{instructions.description}</p>}
+                    {instructions.is_receipt === 1 && (
+                      <div className="pr-field">
+                        <label className="pr-label">{t('Receipt')} *</label>
+                        <input type="file" name="receipt" className="pr-input" required />
+                      </div>
+                    )}
                     {err('receipt')}
                   </div>
+                )}
 
-                  <div className="text-center">
-                    <button id="confirmBtn" className="main-btn" style={{ marginTop: 20, width: '100%' }} type="submit">
-                      {t('Confirm')}
-                    </button>
-                  </div>
-                </div>
+                <button id="confirmBtn" className="pr-btn pr-btn-primary pr-btn-lg" style={{ width: '100%' }} type="submit">
+                  {t('Confirm')}
+                </button>
               </div>
             </div>
           </form>

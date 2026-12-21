@@ -168,6 +168,24 @@ fn color_css(raw: Option<&str>) -> String {
     if c.starts_with('#') { esc(c) } else { format!("#{}", esc(c)) }
 }
 
+fn social_label(icon: &str) -> &str {
+    let low = icon.to_lowercase();
+    if low.contains("facebook") { "Facebook" }
+    else if low.contains("twitter") || low.contains("fa-x") { "X / Twitter" }
+    else if low.contains("instagram") { "Instagram" }
+    else if low.contains("linkedin") { "LinkedIn" }
+    else if low.contains("github") { "GitHub" }
+    else if low.contains("youtube") { "YouTube" }
+    else if low.contains("telegram") { "Telegram" }
+    else if low.contains("whatsapp") { "WhatsApp" }
+    else if low.contains("dribbble") { "Dribbble" }
+    else if low.contains("behance") { "Behance" }
+    else if low.contains("pinterest") { "Pinterest" }
+    else if low.contains("tiktok") { "TikTok" }
+    else if low.contains("envelope") || low.contains("mail") { "Email" }
+    else { "Link" }
+}
+
 /// `GET /{username}` — public tenant profile / microsite (SSR).
 pub async fn profile(Params(username): Params<String>) -> laravel::Result<Response> {
     let Some(u) = load_tenant(&username).await? else {
@@ -280,7 +298,7 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         social_html.push_str(&format!(
             "<a class=\"soc\" href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
             esc(&s.url.clone().unwrap_or_else(|| "#".to_string())),
-            esc(&s.icon.clone().unwrap_or_else(|| "Link".to_string())),
+            esc(social_label(s.icon.as_deref().unwrap_or("Link"))),
         ));
     }
 

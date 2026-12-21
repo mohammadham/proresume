@@ -1,52 +1,28 @@
-import React, { useEffect } from 'react';
-import { api, routeUrl, absoluteUrl } from '../api';
+import React from 'react';
+import { routeUrl } from '../api';
 import { useBootstrap } from '../store-hooks';
 
 export function Success() {
   const { data, t } = useBootstrap();
-  const bs = data.bs || {};
   const user = data.user;
 
-  useEffect(() => {
-    const links = [
-      'assets/front/css/plugin.min.css',
-      'assets/front/css/success.css',
-    ];
-    links.forEach((href) => {
-      const l = document.createElement('link');
-      l.rel = 'stylesheet';
-      l.href = absoluteUrl(href);
-      document.head.appendChild(l);
-    });
-  }, []);
-
   return (
-    <div className="container">
-      <div className="row">
-        <div className="col-md-6 mx-auto" id="mt">
-          <div className="payment">
-            <div className="payment_header">
-              <div className="check">
-                <i className="fa fa-check" aria-hidden="true" />
-              </div>
-            </div>
-            <div className="content">
-              {user ? (
-                <React.Fragment>
-                  <h1>{t('payment_success')}</h1>
-                  <p className="paragraph-text">{t('extend_success_msg')}</p>
-                  <a href={routeUrl('/')}>{t('Go to Home')}</a>
-                </React.Fragment>
-              ) : (
-                <React.Fragment>
-                  <h1>{t('payment_success')}</h1>
-                  <p className="paragraph-text">{t('payment_success_msg')}</p>
-                  <a href={routeUrl('/')}>{t('Go to Home')}</a>
-                </React.Fragment>
-              )}
-            </div>
-          </div>
+    <div className="pr-success-wrap">
+      <div className="pr-success-card">
+        <div className="pr-success-icon">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </div>
+        <h1 style={{ margin: '0 0 12px', fontSize: '1.6rem', fontWeight: 800, color: '#0f172a' }}>
+          {t('payment_success')}
+        </h1>
+        <p style={{ margin: '0 0 28px', color: '#475569', lineHeight: 1.7 }}>
+          {user ? t('extend_success_msg') : t('payment_success_msg')}
+        </p>
+        <a href={routeUrl('/')} className="pr-btn pr-btn-primary pr-btn-lg">
+          {t('Go to Home')}
+        </a>
       </div>
     </div>
   );

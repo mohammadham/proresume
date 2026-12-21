@@ -1,59 +1,55 @@
 import React, { useEffect, useState } from 'react';
-import { api, routeUrl, absoluteUrl } from '../api';
-import { themeEnhance } from '../theme';
+import { api, absoluteUrl } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 
 export function Templates() {
-  const { data, t } = useBootstrap();
+  const { t } = useBootstrap();
   const [page, setPage] = useState(null);
-  const bs = data.bs || {};
 
   useEffect(() => {
     fetch(api('/api/front/templates'), { credentials: 'same-origin' })
       .then((r) => r.json())
-      .then((d) => { setPage(d); setTimeout(themeEnhance, 0); });
+      .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout title="Templates" breadcrumbTitle="Templates"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="Templates" breadcrumbTitle="Templates">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="Templates" breadcrumbTitle="Templates">
-      {page.templates_section === 1 && (
-        <section className="saas-features pt-120">
-          <style>{`
-            .template-overlay {
-              position: absolute;
-              top: 0; left: 0; right: 0; bottom: 0;
-              background: rgba(0, 0, 0, 0.5);
-              opacity: 0;
-              transition: 0.3s ease;
-            }
-            .features-item:hover .template-overlay { opacity: 1; }
-          `}</style>
-          <div className="container">
-            <div className="row">
+      <section className="pr-section">
+        <div className="pr-container">
+          {(page.templates || []).length === 0 ? (
+            <div className="pr-empty"><h3>{t('No templates found')}</h3></div>
+          ) : (
+            <div className="pr-grid-3">
               {(page.templates || []).map((template) => (
-                <div className="col-lg-4 col-md-6 col-sm-12" key={template.id}>
-                  <div className="features-item mb-40 position-relative overflow-hidden">
-                    <a href={template.url} target="_blank" rel="noopener noreferrer">
-                      <img src={absoluteUrl(`assets/front/img/template-previews/${template.template_img}`)} alt={template.name} className="w-100 lazy" />
-                      <div className="template-overlay d-flex align-items-center justify-content-center">
-                        <h5 className="text-white m-0">{template.template_name}</h5>
-                      </div>
-                    </a>
+                <a className="pr-template-card" href={template.url} target="_blank" rel="noopener noreferrer" key={template.id}>
+                  <div className="pr-template-media">
+                    <img src={absoluteUrl(`assets/front/img/template-previews/${template.template_img}`)} alt={template.template_name || template.name} loading="lazy" />
                   </div>
-                </div>
+                  <div className="pr-template-meta">
+                    <h4>{template.template_name || template.name}</h4>
+                    <span>{t('Preview')}</span>
+                  </div>
+                </a>
               ))}
             </div>
-          </div>
-        </section>
-      )}
+          )}
+        </div>
+      </section>
     </Layout>
   );
 }
 
 export function CvTemplates() {
+  const { t } = useBootstrap();
   const [page, setPage] = useState(null);
 
   useEffect(() => {
@@ -62,28 +58,35 @@ export function CvTemplates() {
       .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout title="CV Templates" breadcrumbTitle="CV Templates"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="CV Templates" breadcrumbTitle="CV Templates">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="CV Templates" breadcrumbTitle="CV Templates">
-      <section className="cv-template-section py-120 pt-80 bg-light">
-        <div className="container">
-          <div className="row justify-content-center">
-            {(page.cvs || []).map((cv) => (
-              <div className="col-lg-4 col-md-6 col-sm-12 mb-4" key={cv.id}>
-                <div className="cv-card position-relative overflow-hidden rounded-4 shadow-sm border-0">
-                  <a href={`//${cv.url}`} target="_blank" rel="noopener noreferrer" className="d-block">
-                    <div className="cv-img-wrapper">
-                      <img src={absoluteUrl(`assets/front/img/user/prevtemplate/${cv.preview_template_image}`)} alt="CV Template" className="cv-img w-100" />
-                    </div>
-                    <div className="cv-hover-overlay d-flex align-items-center justify-content-center">
-                      <span className="btn btn-primary px-4 py-2">View Template</span>
-                    </div>
-                  </a>
-                </div>
-              </div>
-            ))}
-          </div>
+      <section className="pr-section">
+        <div className="pr-container">
+          {(page.cvs || []).length === 0 ? (
+            <div className="pr-empty"><h3>{t('No templates found')}</h3></div>
+          ) : (
+            <div className="pr-grid-3">
+              {(page.cvs || []).map((cv) => (
+                <a className="pr-template-card" href={`//${cv.url}`} target="_blank" rel="noopener noreferrer" key={cv.id}>
+                  <div className="pr-template-media">
+                    <img src={absoluteUrl(`assets/front/img/user/prevtemplate/${cv.preview_template_image}`)} alt={cv.preview_template_name || 'CV Template'} loading="lazy" />
+                  </div>
+                  <div className="pr-template-meta">
+                    <h4>{cv.preview_template_name || t('CV Template')}</h4>
+                    <span>{t('View Template')}</span>
+                  </div>
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       </section>
     </Layout>
@@ -91,7 +94,7 @@ export function CvTemplates() {
 }
 
 export function Vcards() {
-  const { data, t } = useBootstrap();
+  const { t } = useBootstrap();
   const [page, setPage] = useState(null);
 
   useEffect(() => {
@@ -100,27 +103,32 @@ export function Vcards() {
       .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout title="VCards" breadcrumbTitle="VCards"><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout title="VCards" breadcrumbTitle="VCards">
+        <section className="pr-section"><div className="pr-container" style={{ minHeight: '50vh' }} /></section>
+      </Layout>
+    );
+  }
 
   return (
     <Layout title="VCards" breadcrumbTitle="VCards">
-      <section className="saas-features pt-120">
-        <div className="container">
+      <section className="pr-section">
+        <div className="pr-container">
           {(page.vcards || []).length === 0 ? (
-            <h4 className="text-center pb-120">{t('No vCards found')}</h4>
+            <div className="pr-empty"><h3>{t('No vCards found')}</h3></div>
           ) : (
-            <div className="row">
+            <div className="pr-grid-3">
               {(page.vcards || []).map((vcard) => (
-                <div className="col-lg-4 col-md-6 col-sm-12 mb-30" key={vcard.id}>
-                  <a className="d-block features-item p-0" href={`/${vcard.url}`} target="_blank" rel="noopener noreferrer">
-                    <div className="vcard-thumb">
-                      <img src={absoluteUrl(`assets/front/img/user/prevtemplate/${vcard.preview_template_image}`)} alt="vCard Preview" className="img-fluid" />
-                    </div>
-                  </a>
-                  <h4 className="d-flex justify-content-center align-items-center pt-20">
-                    <a href={`/${vcard.url}`} target="_blank" rel="noopener noreferrer">{vcard.preview_template_name}</a>
-                  </h4>
-                </div>
+                <a className="pr-template-card" href={`/${vcard.url}`} target="_blank" rel="noopener noreferrer" key={vcard.id}>
+                  <div className="pr-template-media">
+                    <img src={absoluteUrl(`assets/front/img/user/prevtemplate/${vcard.preview_template_image}`)} alt={vcard.preview_template_name || 'vCard'} loading="lazy" />
+                  </div>
+                  <div className="pr-template-meta">
+                    <h4>{vcard.preview_template_name || t('vCard')}</h4>
+                    <span>{t('Preview')}</span>
+                  </div>
+                </a>
               ))}
             </div>
           )}
