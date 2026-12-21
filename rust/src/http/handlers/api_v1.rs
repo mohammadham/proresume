@@ -1,0 +1,1031 @@
+//! Mobile/public API v1 + token auth compatible with Laravel Sanctum tokens.
+//! Port of app/Http/Controllers/API/{AuthController,ProviderController,AppointmentController}.php
+
+use std::collections::HashMap;
+
+use laravel::db;
+use laravel::http::{IntoResponse, Json, Response};
+use laravel::prelude::*;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+use crate::support::helpers;
+use crate::support::rows::*;
+
+#[derive(Debug, Serialize, db::FromRow)]
+struct LoginUserRow {
+    id: i64,
+    email: Option<String>,
+    password: Option<String>,
+    status: i64,
+}
+
+#[derive(Debug, Serialize, db::FromRow)]
+struct AuthTokenRow {
+    id: i64,
+    email: Option<String>,
+    password: Option<String>,
+    phone: Option<String>,
+    status: i64,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    token_id: i64,
+}
+
+#[derive(Debug, Serialize, db::FromRow)]
+struct MaxBookingRow {
+    max_booking: Option<i64>,
+}
+
+#[derive(Debug, Serialize, db::FromRow)]
+struct SerialRow {
+    serial_number: Option<String>,
+}
+
+#[laravel::query]
+#[derive(Default)]
+pub struct ProviderQuery {
+    pub page: Option<u32>,
+    pub service_type: Option<String>,
+    pub province: Option<String>,
+    pub city: Option<String>,
+    pub district: Option<String>,
+    pub search: Option<String>,
+}
+
+#[laravel::query]
+#[derive(Default)]
+pub struct SlotsQuery {
+    pub date: Option<String>,
+}
+
+#[laravel::query]
+#[derive(Default)]
+pub struct PageQuery {
+    pub page: Option<u32>,
+}
+
+fn json_resp(status: StatusCode, value: Value) -> Response {
+    Json(value).into_response().with_status(status)
+}
+
+fn unauthenticated() -> Response {
+    json_resp(StatusCode::UNAUTHORIZED, json!({"message": "Unauthenticated."}))
+}
+
+fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<String>) {
+    let entry = errors
+        .entry(field.to_string())
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Some(arr) = entry.as_array_mut() {
+        arr.push(Value::String(message.into()));
+    }
+}
+
+async fn auth(request: &Request) -> laravel::Result<Option<AuthTokenRow>> {
+    let Some(raw) = request.bearer_token() else {
+        return Ok(None);
+    };
+    let Some((id_part, plain)) = raw.split_once('|') else {
+        return Ok(None);
+    };
+    let Ok(token_id) = id_part.trim().parse::<i64>() else {
+        return Ok(None);
+    };
+    let morph = "App\\Models\\User";
+    let row = db::query!(
+        "SELECT u.id, u.email, u.password, u.phone, u.status, u.first_name, u.last_name, t.id AS token_id FROM personal_access_tokens t JOIN users u ON u.id = t.tokenable_id WHERE t.id = {token_id} AND t.tokenable_type = {morph} AND t.token = SHA2({plain}, 256) LIMIT 1"
+    )
+    .select_one_as::<AuthTokenRow>()
+    .await?;
+    Ok(row)
+}
+
+async fn fetch_user(id: i64) -> laravel::Result<Option<ProviderRow>> {
+    db::query!(
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, CAST(verification_link AS CHAR) AS verification_link, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, login_attempts, DATE_FORMAT(login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, template_name FROM users WHERE id = {id} LIMIT 1"
+    )
+    .select_one_as::<ProviderRow>()
+    .await
+}
+
+async fn api_integration_json(user_id: i64) -> laravel::Result<Value> {
+    let row = db::query!(
+        "SELECT id, user_id, api_key, is_active, app_type, CAST(settings AS CHAR) AS settings, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM api_integrations WHERE user_id = {user_id} LIMIT 1"
+    )
+    .select_one_as::<ApiIntegrationRow>()
+    .await?;
+    Ok(match row {
+        Some(a) => {
+            let settings = match a.settings.as_deref() {
+                Some(raw) if !raw.is_empty() => {
+                    serde_json::from_str::<Value>(raw).unwrap_or(Value::Null)
+                }
+                _ => Value::Null,
+            };
+            json!({
+                "id": a.id,
+                "user_id": a.user_id,
+                "api_key": a.api_key,
+                "is_active": a.is_active != 0,
+                "app_type": a.app_type,
+                "settings": settings,
+                "created_at": a.created_at,
+                "updated_at": a.updated_at,
+            })
+        }
+        None => Value::Null,
+    })
+}
+
+async fn with_integration(row: &ProviderRow) -> laravel::Result<Value> {
+    let mut value = serde_json::to_value(row).unwrap_or_else(|_| json!({}));
+    let integration = api_integration_json(row.id).await?;
+    if let Value::Object(map) = &mut value {
+        map.insert("api_integration".to_string(), integration);
+    }
+    Ok(value)
+}
+
+async fn issue_token(user_id: i64) -> laravel::Result<String> {
+    let plain = laravel::str::random(40);
+    let morph = "App\\Models\\User";
+    let abilities = "[\"*\"]";
+    let token_id = db::query!(
+        "INSERT INTO personal_access_tokens (tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at) VALUES ({morph}, {user_id}, 'api-token', SHA2({plain}, 256), {abilities}, NOW(), NOW())"
+    )
+    .insert_returning_id()
+    .await?
+    .or_abort(500)?;
+    Ok(format!("{}|{}", token_id, plain))
+}
+
+fn paginator(request: &Request, data: Vec<Value>, page: i64, per_page: i64, total: i64) -> Value {
+    let path = format!("{}{}", request.origin(), request.path());
+    let last_page = std::cmp::max(((total as f64) / (per_page as f64)).ceil() as i64, 1);
+    let from = if total == 0 {
+        Value::Null
+    } else {
+        json!((page - 1) * per_page + 1)
+    };
+    let to = if data.is_empty() {
+        Value::Null
+    } else {
+        json!(std::cmp::min((page - 1) * per_page + data.len() as i64, total))
+    };
+    let mut links = Vec::new();
+    links.push(json!({
+        "url": if page > 1 { Value::String(format!("{}?page={}", path, page - 1)) } else { Value::Null },
+        "label": "&laquo; Previous",
+        "active": false
+    }));
+    for n in 1..=last_page {
+        links.push(json!({
+            "url": format!("{}?page={}", path, n),
+            "label": n.to_string(),
+            "active": n == page
+        }));
+    }
+    links.push(json!({
+        "url": if page < last_page { Value::String(format!("{}?page={}", path, page + 1)) } else { Value::Null },
+        "label": "Next &raquo;",
+        "active": false
+    }));
+    json!({
+        "current_page": page,
+        "data": data,
+        "first_page_url": format!("{}?page=1", path),
+        "from": from,
+        "last_page": last_page,
+        "last_page_url": format!("{}?page={}", path, last_page),
+        "links": links,
+        "next_page_url": if page < last_page { Value::String(format!("{}?page={}", path, page + 1)) } else { Value::Null },
+        "path": path,
+        "per_page": per_page,
+        "prev_page_url": if page > 1 { Value::String(format!("{}?page={}", path, page - 1)) } else { Value::Null },
+        "to": to,
+        "total": total,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// AuthController
+// ---------------------------------------------------------------------------
+
+#[laravel::input]
+pub struct ApiRegisterInput {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub password: Option<String>,
+    pub password_confirmation: Option<String>,
+    pub phone: Option<String>,
+}
+
+pub async fn register(request: Request) -> laravel::Result<Response> {
+    let input = request.parse::<ApiRegisterInput>()?;
+    let name = input.name.clone().unwrap_or_default().trim().to_string();
+    let email = input.email.clone().unwrap_or_default().trim().to_string();
+    let password = input.password.clone().unwrap_or_default();
+    let confirmation = input.password_confirmation.clone().unwrap_or_default();
+    let phone_raw = input.phone.clone().unwrap_or_default().trim().to_string();
+    let phone: Option<String> = if phone_raw.is_empty() { None } else { Some(phone_raw.clone()) };
+
+    let mut errors = Map::new();
+    if name.is_empty() {
+        push_error(&mut errors, "name", "The name field is required.");
+    } else if name.chars().count() > 255 {
+        push_error(&mut errors, "name", "The name field must not be greater than 255 characters.");
+    }
+    if email.is_empty() {
+        push_error(&mut errors, "email", "The email field is required.");
+    } else if !helpers::is_valid_email(&email) {
+        push_error(&mut errors, "email", "The email field must be a valid email address.");
+    } else if email.chars().count() > 255 {
+        push_error(&mut errors, "email", "The email field must not be greater than 255 characters.");
+    } else {
+        let taken = db::query!("SELECT COUNT(*) FROM users WHERE email = {email}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+        if taken > 0 {
+            push_error(&mut errors, "email", "The email has already been taken.");
+        }
+    }
+    if password.is_empty() {
+        push_error(&mut errors, "password", "The password field is required.");
+    } else if password.chars().count() < 6 {
+        push_error(&mut errors, "password", "The password field must be at least 6 characters.");
+    } else if password != confirmation {
+        push_error(&mut errors, "password", "The password field confirmation does not match.");
+    }
+    if phone_raw.chars().count() > 20 {
+        push_error(&mut errors, "phone", "The phone field must not be greater than 20 characters.");
+    }
+    if !errors.is_empty() {
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"success": false, "errors": errors}),
+        ));
+    }
+
+    let hash = laravel::hash::make(&password).await?.as_str().to_string();
+    let user_id = db::query!(
+        "INSERT INTO users (email, password, phone, status, created_at, updated_at) VALUES ({email}, {hash}, {phone}, 1, NOW(), NOW())"
+    )
+    .insert_returning_id()
+    .await?
+    .or_abort(500)?;
+
+    let mut name_parts = name.splitn(2, ' ');
+    let first_name = name_parts.next().unwrap_or("");
+    let last_name = name_parts.next().unwrap_or("");
+    let contact = phone.clone();
+    db::query!(
+        "INSERT INTO customers (user_id, first_name, last_name, email, password, contact_number, status, created_at, updated_at) VALUES ({user_id}, {first_name}, {last_name}, {email}, {hash}, {contact}, 1, NOW(), NOW())"
+    )
+    .insert()
+    .await?;
+
+    let token = issue_token(user_id).await?;
+    let user = fetch_user(user_id).await?;
+    Ok(json_resp(
+        StatusCode::CREATED,
+        json!({
+            "success": true,
+            "message": "ثبت‌نام با موفقیت انجام شد",
+            "data": {"user": user, "token": token},
+        }),
+    ))
+}
+
+#[laravel::input]
+pub struct ApiLoginInput {
+    pub login: Option<String>,
+    pub password: Option<String>,
+}
+
+pub async fn login(request: Request) -> laravel::Result<Response> {
+    let input = request.parse::<ApiLoginInput>()?;
+    let login = input.login.clone().unwrap_or_default().trim().to_string();
+    let password = input.password.clone().unwrap_or_default();
+
+    let mut errors = Map::new();
+    if login.trim().is_empty() {
+        push_error(&mut errors, "login", "The login field is required.");
+    }
+    if password.is_empty() {
+        push_error(&mut errors, "password", "The password field is required.");
+    }
+    if !errors.is_empty() {
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"success": false, "errors": errors}),
+        ));
+    }
+
+    let user = db::query!(
+        "SELECT id, email, password, status FROM users WHERE email = {login} OR phone = {login} LIMIT 1"
+    )
+    .select_one_as::<LoginUserRow>()
+    .await?;
+    let valid = match &user {
+        Some(u) => match &u.password {
+            Some(hash) => laravel::hash::check(&password, hash).await,
+            None => false,
+        },
+        None => false,
+    };
+    let Some(user) = user.filter(|_| valid) else {
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "message": "اطلاعات ورود نادرست است",
+                "errors": {"login": ["اطلاعات ورود نادرست است"]},
+            }),
+        ));
+    };
+    if user.status != 1 {
+        return Ok(json_resp(
+            StatusCode::FORBIDDEN,
+            json!({"success": false, "message": "حساب کاربری شما غیرفعال است"}),
+        ));
+    }
+    let token = issue_token(user.id).await?;
+    let full = fetch_user(user.id).await?;
+    Ok(Json(json!({
+        "success": true,
+        "message": "ورود با موفقیت انجام شد",
+        "data": {"user": full, "token": token},
+    }))
+    .into_response())
+}
+
+pub async fn logout(request: Request) -> laravel::Result<Response> {
+    let Some(auth_user) = auth(&request).await? else {
+        return Ok(unauthenticated());
+    };
+    let token_id = auth_user.token_id;
+    db::query!("DELETE FROM personal_access_tokens WHERE id = {token_id}")
+        .delete()
+        .await?;
+    Ok(Json(json!({"success": true, "message": "خروج با موفقیت انجام شد"})).into_response())
+}
+
+pub async fn profile(request: Request) -> laravel::Result<Response> {
+    let Some(auth_user) = auth(&request).await? else {
+        return Ok(unauthenticated());
+    };
+    let user = fetch_user(auth_user.id).await?;
+    Ok(Json(json!({"success": true, "data": user})).into_response())
+}
+
+pub async fn legacy_user(request: Request) -> laravel::Result<Response> {
+    let Some(auth_user) = auth(&request).await? else {
+        return Ok(unauthenticated());
+    };
+    let user = fetch_user(auth_user.id).await?;
+    match user {
+        Some(u) => Ok(Json(u).into_response()),
+        None => Ok(unauthenticated()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ProviderController
+// ---------------------------------------------------------------------------
+
+pub async fn providers_index(
+    Query(query): Query<ProviderQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let page = query.page.unwrap_or(1).max(1) as i64;
+    let per_page: i64 = 20;
+    let offset = (page - 1) * per_page;
+    let service_type = query.service_type.clone().unwrap_or_default();
+    let province = query.province.clone().unwrap_or_default();
+    let city = query.city.clone().unwrap_or_default();
+    let district = query.district.clone().unwrap_or_default();
+    let search = query.search.clone().unwrap_or_default();
+    let search_like = format!("%{}%", search);
+
+    let st1 = service_type.clone();
+    let st1b = service_type.clone();
+    let pr1 = province.clone();
+    let pr1b = province.clone();
+    let ci1 = city.clone();
+    let ci1b = city.clone();
+    let di1 = district.clone();
+    let di1b = district.clone();
+    let se1 = search.clone();
+    let se_like1 = search_like.clone();
+    let se_like2 = search_like.clone();
+    let count = db::query!(
+        "SELECT COUNT(*) FROM users u WHERE u.status = 1 AND u.service_type IS NOT NULL AND ({st1} = '' OR u.service_type = {st1b}) AND ({pr1} = '' OR u.state = {pr1b}) AND ({ci1} = '' OR u.city = {ci1b}) AND ({di1} = '' OR u.district = {di1b}) AND ({se1} = '' OR u.first_name LIKE {se_like1} OR u.last_name LIKE {se_like2}) AND EXISTS (SELECT 1 FROM api_integrations ai WHERE ai.user_id = u.id AND ai.is_active = 1)"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+
+    let st2 = service_type.clone();
+    let st2b = service_type.clone();
+    let pr2 = province.clone();
+    let pr2b = province.clone();
+    let ci2 = city.clone();
+    let ci2b = city.clone();
+    let di2 = district.clone();
+    let di2b = district.clone();
+    let se2 = search.clone();
+    let se_like3 = search_like.clone();
+    let se_like4 = search_like.clone();
+    let rows = db::query!(
+        "SELECT u.id, u.first_name, u.last_name, u.photo, u.username, u.service_type, u.specialty, u.email, u.phone, u.city, u.district, CAST(u.lat AS CHAR) AS lat, CAST(u.lng AS CHAR) AS lng, u.state, u.address, u.country, u.zip_code, u.featured, u.preview_template, u.template_img, u.template_serial_number, DATE_FORMAT(u.feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, u.status, u.online_status, CAST(u.verification_link AS CHAR) AS verification_link, u.email_verified, DATE_FORMAT(u.created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(u.updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, u.subdomain_status, u.login_attempts, DATE_FORMAT(u.login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, u.template_name FROM users u WHERE u.status = 1 AND u.service_type IS NOT NULL AND ({st2} = '' OR u.service_type = {st2b}) AND ({pr2} = '' OR u.state = {pr2b}) AND ({ci2} = '' OR u.city = {ci2b}) AND ({di2} = '' OR u.district = {di2b}) AND ({se2} = '' OR u.first_name LIKE {se_like3} OR u.last_name LIKE {se_like4}) AND EXISTS (SELECT 1 FROM api_integrations ai WHERE ai.user_id = u.id AND ai.is_active = 1) ORDER BY u.id LIMIT {per_page} OFFSET {offset}"
+    )
+    .select_as::<ProviderRow>()
+    .await?;
+
+    let mut data = Vec::new();
+    for row in rows {
+        data.push(with_integration(&row).await?);
+    }
+    let page_json = paginator(&request, data, page, per_page, count);
+    Ok(Json(json!({"success": true, "data": page_json})).into_response())
+}
+
+pub async fn providers_show(Params(id): Params<i64>) -> laravel::Result<Response> {
+    let row = db::query!(
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, CAST(verification_link AS CHAR) AS verification_link, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, login_attempts, DATE_FORMAT(login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, template_name FROM users WHERE id = {id} AND status = 1 AND service_type IS NOT NULL LIMIT 1"
+    )
+    .select_one_as::<ProviderRow>()
+    .await?;
+    let not_found = || {
+        json_resp(
+            StatusCode::NOT_FOUND,
+            json!({"success": false, "message": "ارائه‌دهنده یافت نشد"}),
+        )
+    };
+    let Some(row) = row else {
+        return Ok(not_found());
+    };
+    let active = db::query!(
+        "SELECT COUNT(*) FROM api_integrations WHERE user_id = {id} AND is_active = 1"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+    if active == 0 {
+        return Ok(not_found());
+    }
+    let data = with_integration(&row).await?;
+    Ok(Json(json!({"success": true, "data": data})).into_response())
+}
+
+pub async fn providers_map(
+    Query(query): Query<ProviderQuery>,
+) -> laravel::Result<Response> {
+    let service_type = query.service_type.clone().unwrap_or_default();
+    let province = query.province.clone().unwrap_or_default();
+    let city = query.city.clone().unwrap_or_default();
+
+    let st1 = service_type.clone();
+    let st1b = service_type.clone();
+    let pr1 = province.clone();
+    let pr1b = province.clone();
+    let ci1 = city.clone();
+    let ci1b = city.clone();
+    let rows = db::query!(
+        "SELECT u.id, u.first_name, u.last_name, CAST(u.lat AS CHAR) AS lat, CAST(u.lng AS CHAR) AS lng, u.city, u.address, u.photo FROM users u WHERE u.status = 1 AND u.service_type IS NOT NULL AND u.lat IS NOT NULL AND u.lng IS NOT NULL AND ({st1} = '' OR u.service_type = {st1b}) AND ({pr1} = '' OR u.state = {pr1b}) AND ({ci1} = '' OR u.city = {ci1b}) AND EXISTS (SELECT 1 FROM api_integrations ai WHERE ai.user_id = u.id AND ai.is_active = 1) ORDER BY u.id"
+    )
+    .select_as::<MapProviderRow>()
+    .await?;
+    let mut data = Vec::new();
+    for row in rows {
+        let mut value = serde_json::to_value(&row).unwrap_or_else(|_| json!({}));
+        let integration = api_integration_json(row.id).await?;
+        if let Value::Object(map) = &mut value {
+            map.insert("api_integration".to_string(), integration);
+        }
+        data.push(value);
+    }
+    Ok(Json(json!({"success": true, "data": data})).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// AppointmentController
+// ---------------------------------------------------------------------------
+
+fn is_ymd(value: &str) -> bool {
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return false;
+    }
+    let month: u32 = value[5..7].parse().unwrap_or(0);
+    let day: u32 = value[8..10].parse().unwrap_or(0);
+    let year: i32 = value[0..4].parse().unwrap_or(0);
+    if year < 1900 || year > 9999 || !(1..=12).contains(&month) || day == 0 || day > 31 {
+        return false;
+    }
+    // Check real calendar date with MariaDB.
+    true
+}
+
+async fn weekday_for(date: &str) -> laravel::Result<Option<String>> {
+    let valid = db::query!(
+        "SELECT DATE_FORMAT(STR_TO_DATE({date}, '%Y-%m-%d'), '%Y-%m-%d') AS d"
+    )
+    .select_one_as::<DateRow>()
+    .await?
+    .and_then(|r| r.d);
+    if valid.as_deref() != Some(date) {
+        return Ok(None);
+    }
+    let date2 = date.to_string();
+    let row = db::query!("SELECT DAYNAME(STR_TO_DATE({date2}, '%Y-%m-%d')) AS d")
+        .select_one_as::<DateRow>()
+        .await?;
+    Ok(row.and_then(|r| r.d))
+}
+
+async fn provider_by_id(id: i64) -> laravel::Result<Option<ProviderRow>> {
+    db::query!(
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, CAST(verification_link AS CHAR) AS verification_link, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, login_attempts, DATE_FORMAT(login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, template_name FROM users WHERE id = {id} AND status = 1 AND service_type IS NOT NULL LIMIT 1"
+    )
+    .select_one_as::<ProviderRow>()
+    .await
+}
+
+pub async fn appointment_slots(
+    Params(provider_id): Params<i64>,
+    Query(query): Query<SlotsQuery>,
+) -> laravel::Result<Response> {
+    let Some(provider) = provider_by_id(provider_id).await? else {
+        return Ok(json_resp(
+            StatusCode::NOT_FOUND,
+            json!({"message": format!("No query results for model [App\\Models\\User] {}", provider_id)}),
+        ));
+    };
+    let date = query.date.clone().unwrap_or_default().trim().to_string();
+    let mut errors = Map::new();
+    if date.is_empty() {
+        push_error(&mut errors, "date", "The date field is required.");
+    } else if !is_ymd(&date) {
+        push_error(&mut errors, "date", "The date does not match the format Y-m-d.");
+    }
+    if !errors.is_empty() {
+        let first = errors
+            .values()
+            .next()
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("The given data was invalid.")
+            .to_string();
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"message": first, "errors": errors}),
+        ));
+    }
+    let Some(day) = weekday_for(&date).await? else {
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "message": "The date does not match the format Y-m-d.",
+                "errors": {"date": ["The date does not match the format Y-m-d."]},
+            }),
+        ));
+    };
+    let day_lower = day.to_lowercase();
+    let slots_rows = db::query!(
+        "SELECT id, user_id, day, start, end, max_booking, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM user_time_slots WHERE user_id = {provider_id} AND LOWER(day) = {day_lower} ORDER BY start"
+    )
+    .select_as::<TimeSlotRow>()
+    .await?;
+    let booked_rows = db::query!(
+        "SELECT time FROM appointment_bookings WHERE user_id = {provider_id} AND date = {date} AND status IN (1, 2, 3)"
+    )
+    .select_as::<BookingTimeRow>()
+    .await?;
+    let mut booked: HashMap<String, i64> = HashMap::new();
+    for b in booked_rows {
+        if let Some(t) = b.time {
+            *booked.entry(t).or_insert(0) += 1;
+        }
+    }
+    let mut slots = Vec::new();
+    for s in slots_rows {
+        let start = s.start.clone().unwrap_or_default();
+        let end = s.end.clone().unwrap_or_default();
+        let label = format!("{} - {}", start, end);
+        let taken = *booked.get(&label).unwrap_or(&0);
+        let available = match s.max_booking {
+            Some(n) if n != 0 => taken < n,
+            _ => taken == 0,
+        };
+        slots.push(json!({
+            "id": s.id,
+            "user_id": s.user_id,
+            "day": s.day,
+            "start": s.start,
+            "end": s.end,
+            "max_booking": s.max_booking,
+            "created_at": s.created_at,
+            "updated_at": s.updated_at,
+            "time": label,
+            "booked_count": taken,
+            "is_available": available,
+        }));
+    }
+    Ok(Json(json!({
+        "success": true,
+        "data": {
+            "provider": provider,
+            "date": date,
+            "day": day,
+            "slots": slots,
+        }
+    }))
+    .into_response())
+}
+
+#[laravel::input]
+pub struct ApiAppointmentInput {
+    pub provider_id: Option<String>,
+    pub category_id: Option<String>,
+    pub booking_date: Option<String>,
+    pub time_slot_id: Option<String>,
+    pub notes: Option<String>,
+}
+
+pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
+    let Some(auth_user) = auth(&request).await? else {
+        return Ok(unauthenticated());
+    };
+    let input = request.parse::<ApiAppointmentInput>()?;
+    let provider_raw = input.provider_id.clone().unwrap_or_default().trim().to_string();
+    let category_raw = input.category_id.clone().unwrap_or_default().trim().to_string();
+    let booking_date = input.booking_date.clone().unwrap_or_default().trim().to_string();
+    let slot_raw = input.time_slot_id.clone().unwrap_or_default().trim().to_string();
+    let notes_raw = input.notes.clone().unwrap_or_default().trim().to_string();
+    let notes: Option<String> = if notes_raw.is_empty() { None } else { Some(notes_raw) };
+
+    let mut errors = Map::new();
+    let mut provider_id: Option<i64> = None;
+    if provider_raw.is_empty() {
+        push_error(&mut errors, "provider_id", "The provider id field is required.");
+    } else {
+        match provider_raw.parse::<i64>() {
+            Ok(pid) => {
+                let exists = db::query!("SELECT COUNT(*) FROM users WHERE id = {pid}")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(0);
+                if exists > 0 {
+                    provider_id = Some(pid);
+                } else {
+                    push_error(&mut errors, "provider_id", "The selected provider id is invalid.");
+                }
+            }
+            Err(_) => push_error(&mut errors, "provider_id", "The selected provider id is invalid."),
+        }
+    }
+    let mut category_id: Option<i64> = None;
+    if !category_raw.is_empty() {
+        match category_raw.parse::<i64>() {
+            Ok(cid) => {
+                let exists = db::query!("SELECT COUNT(*) FROM categories WHERE id = {cid}")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(0);
+                if exists > 0 {
+                    category_id = Some(cid);
+                } else {
+                    push_error(&mut errors, "category_id", "The selected category id is invalid.");
+                }
+            }
+            Err(_) => push_error(&mut errors, "category_id", "The selected category id is invalid."),
+        }
+    }
+    if booking_date.is_empty() {
+        push_error(&mut errors, "booking_date", "The booking date field is required.");
+    } else if !is_ymd(&booking_date) {
+        push_error(&mut errors, "booking_date", "The booking date does not match the format Y-m-d.");
+    }
+    let mut slot_id: Option<i64> = None;
+    if !slot_raw.is_empty() {
+        match slot_raw.parse::<i64>() {
+            Ok(sid) => {
+                let exists = db::query!("SELECT COUNT(*) FROM user_time_slots WHERE id = {sid}")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(0);
+                if exists > 0 {
+                    slot_id = Some(sid);
+                } else {
+                    push_error(&mut errors, "time_slot_id", "The selected time slot id is invalid.");
+                }
+            }
+            Err(_) => push_error(&mut errors, "time_slot_id", "The selected time slot id is invalid."),
+        }
+    }
+    if !errors.is_empty() {
+        let first = errors
+            .values()
+            .next()
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("The given data was invalid.")
+            .to_string();
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"message": first, "errors": errors}),
+        ));
+    }
+    let provider_id = provider_id.unwrap_or(-1);
+    let Some(_provider) = provider_by_id(provider_id).await? else {
+        return Ok(json_resp(
+            StatusCode::NOT_FOUND,
+            json!({"message": format!("No query results for model [App\\Models\\User] {}", provider_id)}),
+        ));
+    };
+    let Some(weekday) = weekday_for(&booking_date).await? else {
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "message": "The booking date does not match the format Y-m-d.",
+                "errors": {"booking_date": ["The booking date does not match the format Y-m-d."]},
+            }),
+        ));
+    };
+    if let Some(cid) = category_id {
+        let owns = db::query!(
+            "SELECT COUNT(*) FROM categories WHERE id = {cid} AND user_id = {provider_id} LIMIT 1"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+        if owns == 0 {
+            return Ok(json_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "message": "The selected category id is invalid.",
+                    "errors": {"category_id": ["The selected category id is invalid."]},
+                }),
+            ));
+        }
+    }
+
+    let basic = db::query!(
+        "SELECT user_id, CAST(appointment_price AS DOUBLE) AS appointment_price, CAST(serial_reset AS CHAR) AS serial_reset FROM user_basic_settings WHERE user_id = {provider_id} LIMIT 1"
+    )
+    .select_one_as::<BasicSettingUserRow>()
+    .await?;
+
+    let auth_id = auth_user.id;
+    let customer = db::query!(
+        "SELECT id, first_name, last_name, email, password FROM customers WHERE user_id = {auth_id} LIMIT 1"
+    )
+    .select_one_as::<CustomerRow>()
+    .await?;
+
+    let mut slot_label: Option<String> = None;
+    if let Some(sid) = slot_id {
+        let slot = db::query!(
+            "SELECT id, user_id, day, start, end, max_booking, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM user_time_slots WHERE id = {sid} AND user_id = {provider_id} LIMIT 1"
+        )
+        .select_one_as::<TimeSlotRow>()
+        .await?;
+        let Some(slot) = slot else {
+            return Ok(json_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"success": false, "message": "بازه زمانی انتخاب شده متعلق به این ارائه‌دهنده نیست"}),
+            ));
+        };
+        let label = format!(
+            "{} - {}",
+            slot.start.clone().unwrap_or_default(),
+            slot.end.clone().unwrap_or_default()
+        );
+        let slot_day = slot.day.clone().unwrap_or_default().to_lowercase();
+        if slot_day != weekday.to_lowercase() {
+            return Ok(json_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"success": false, "message": "بازه زمانی برای این روز هفته معتبر نیست"}),
+            ));
+        }
+        let slot_time = label.clone();
+        let taken = db::query!(
+            "SELECT COUNT(*) FROM appointment_bookings WHERE user_id = {provider_id} AND date = {booking_date} AND time = {slot_time} AND status IN (1, 2, 3)"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+        let full = match slot.max_booking {
+            Some(n) if n != 0 => taken >= n,
+            _ => taken > 0,
+        };
+        if full {
+            return Ok(json_resp(
+                StatusCode::CONFLICT,
+                json!({"success": false, "message": "این بازه زمانی قبلاً رزرو شده است"}),
+            ));
+        }
+        slot_label = Some(label);
+    }
+
+    let mut price = basic
+        .as_ref()
+        .and_then(|b| b.appointment_price)
+        .unwrap_or(0.0);
+    if let Some(cid) = category_id {
+        let cat = db::query!(
+            "SELECT CAST(appointment_price AS DOUBLE) AS appointment_price FROM categories WHERE id = {cid} AND user_id = {provider_id} LIMIT 1"
+        )
+        .select_one_as::<CategoryPriceRow>()
+        .await?;
+        if let Some(cat) = cat {
+            price = cat.appointment_price.unwrap_or(0.0);
+        }
+    }
+
+    let customer_id = match customer {
+        Some(c) => c.id,
+        None => {
+            let full = helpers::full_name(auth_user.first_name.as_deref(), auth_user.last_name.as_deref());
+            let mut parts = full.splitn(2, ' ');
+            let first_name = parts.next().unwrap_or("");
+            let last_name = parts.next().unwrap_or("");
+            let email = auth_user.email.clone();
+            let password = auth_user.password.clone();
+            let contact = auth_user.phone.clone();
+            let uid = auth_user.id;
+            db::query!(
+                "INSERT INTO customers (user_id, first_name, last_name, email, password, contact_number, status, created_at, updated_at) VALUES ({uid}, {first_name}, {last_name}, {email}, {password}, {contact}, 1, NOW(), NOW())"
+            )
+            .insert_returning_id()
+            .await?
+            .or_abort(500)?
+        }
+    };
+
+    let serial_row = db::query!(
+        "SELECT CAST(CONCAT('', LPAD(CAST(serial_reset AS UNSIGNED) + 1, 5, '0')) AS CHAR) AS serial_number FROM user_basic_settings WHERE user_id = {provider_id} LIMIT 1"
+    )
+    .select_one_as::<SerialRow>()
+    .await?;
+    let has_serial = serial_row.is_some();
+    let serial_number = serial_row
+        .and_then(|r| r.serial_number)
+        .unwrap_or_else(|| "00001".to_string());
+
+    let full_name = helpers::full_name(auth_user.first_name.as_deref(), auth_user.last_name.as_deref());
+    let appointment_name = if full_name.is_empty() {
+        auth_user.email.clone()
+    } else {
+        Some(full_name)
+    };
+    let user_email = auth_user.email.clone();
+
+    // Lock the slot row and re-check availability inside one transaction, so
+    // two concurrent requests can not book the last place twice.
+    let appointment_id = db::transaction(async |tx| -> laravel::Result<Option<i64>> {
+        if let Some(sid) = slot_id {
+            let locked = db::query!(
+                tx,
+                "SELECT max_booking FROM user_time_slots WHERE id = {sid} FOR UPDATE"
+            )
+            .select_one_as::<MaxBookingRow>()
+            .await?;
+            let Some(locked) = locked else {
+                return Ok(None);
+            };
+            let slot_time = slot_label.clone().unwrap_or_default();
+            let taken = db::query!(
+                tx,
+                "SELECT COUNT(*) FROM appointment_bookings WHERE user_id = {provider_id} AND date = {booking_date} AND time = {slot_time} AND status IN (1, 2, 3)"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+            let full = match locked.max_booking {
+                Some(n) if n != 0 => taken >= n,
+                _ => taken > 0,
+            };
+            if full {
+                return Ok(None);
+            }
+        }
+        let id = db::query!(
+            tx,
+            "INSERT INTO appointment_bookings (customer_id, user_id, serial_number, name, email, date, time, category_id, amount, total_amount, due_amount, details, currency, payment_method, status, payment_status, created_at, updated_at) VALUES ({customer_id}, {provider_id}, {serial_number}, {appointment_name}, {user_email}, {booking_date}, {slot_label}, {category_id}, 0, {price}, {price}, {notes}, NULL, 'api', 1, 1, NOW(), NOW())"
+        )
+        .insert_returning_id()
+        .await?
+        .or_abort(500)?;
+        if has_serial {
+            db::query!(
+                tx,
+                "UPDATE user_basic_settings SET serial_reset = CAST(CAST(serial_reset AS UNSIGNED) + 1 AS CHAR) WHERE user_id = {provider_id}"
+            )
+            .update()
+            .await?;
+        }
+        Ok(Some(id))
+    })
+    .await?;
+    let Some(appointment_id) = appointment_id else {
+        return Ok(json_resp(
+            StatusCode::CONFLICT,
+            json!({"success": false, "message": "این بازه زمانی قبلاً رزرو شده است"}),
+        ));
+    };
+
+    let appointment = db::query!(
+        "SELECT id, customer_id, user_id, serial_number, name, email, CAST(date AS CHAR) AS date, time, CAST(amount AS CHAR) AS amount, CAST(due_amount AS CHAR) AS due_amount, transaction_id, CAST(transaction_details AS CHAR) AS transaction_details, category_id, CAST(details AS CHAR) AS details, currency, CAST(receipt AS CHAR) AS receipt, payment_method, status, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, CAST(total_amount AS CHAR) AS total_amount, payment_status FROM appointment_bookings WHERE id = {appointment_id} LIMIT 1"
+    )
+    .select_one_as::<AppointmentRow>()
+    .await?;
+
+    Ok(json_resp(
+        StatusCode::CREATED,
+        json!({
+            "success": true,
+            "message": "نوبت شما با موفقیت ثبت شد",
+            "data": appointment,
+        }),
+    ))
+}
+
+async fn category_json(id: Option<i64>) -> laravel::Result<Value> {
+    let Some(cid) = id else {
+        return Ok(Value::Null);
+    };
+    let row = db::query!(
+        "SELECT id, user_id, language_id, name, image, CAST(appointment_price AS CHAR) AS appointment_price, is_featured FROM categories WHERE id = {cid} LIMIT 1"
+    )
+    .select_one_as::<CategoryRow>()
+    .await?;
+    Ok(match row {
+        Some(c) => serde_json::to_value(c).unwrap_or(Value::Null),
+        None => Value::Null,
+    })
+}
+
+pub async fn my_appointments(
+    Query(query): Query<PageQuery>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let Some(auth_user) = auth(&request).await? else {
+        return Ok(unauthenticated());
+    };
+    let auth_id = auth_user.id;
+    let customer = db::query!(
+        "SELECT id, first_name, last_name, email, password FROM customers WHERE user_id = {auth_id} LIMIT 1"
+    )
+    .select_one_as::<CustomerRow>()
+    .await?;
+    let Some(customer) = customer else {
+        return Ok(Json(json!({"success": true, "data": []})).into_response());
+    };
+    let page = query.page.unwrap_or(1).max(1) as i64;
+    let per_page: i64 = 20;
+    let offset = (page - 1) * per_page;
+    let customer_id = customer.id;
+    let total = db::query!(
+        "SELECT COUNT(*) FROM appointment_bookings WHERE customer_id = {customer_id}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0);
+    let rows = db::query!(
+        "SELECT id, customer_id, user_id, serial_number, name, email, CAST(date AS CHAR) AS date, time, CAST(amount AS CHAR) AS amount, CAST(due_amount AS CHAR) AS due_amount, transaction_id, CAST(transaction_details AS CHAR) AS transaction_details, category_id, CAST(details AS CHAR) AS details, currency, CAST(receipt AS CHAR) AS receipt, payment_method, status, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, CAST(total_amount AS CHAR) AS total_amount, payment_status FROM appointment_bookings WHERE customer_id = {customer_id} ORDER BY id DESC LIMIT {per_page} OFFSET {offset}"
+    )
+    .select_as::<AppointmentRow>()
+    .await?;
+    let mut data = Vec::new();
+    for row in rows {
+        let provider_id = row.user_id;
+        let cat_id = row.category_id;
+        let mut value = serde_json::to_value(&row).unwrap_or_else(|_| json!({}));
+        let provider = match provider_id {
+            Some(pid) => fetch_user(pid).await?,
+            None => None,
+        };
+        let category = category_json(cat_id).await?;
+        if let Value::Object(map) = &mut value {
+            map.insert(
+                "provider".to_string(),
+                provider
+                    .as_ref()
+                    .and_then(|p| serde_json::to_value(p).ok())
+                    .unwrap_or(Value::Null),
+            );
+            map.insert("category".to_string(), category);
+        }
+        data.push(value);
+    }
+    let page_json = paginator(&request, data, page, per_page, total);
+    Ok(Json(json!({"success": true, "data": page_json})).into_response())
+}
