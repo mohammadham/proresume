@@ -9,7 +9,7 @@ import { Pricing } from './pages/Pricing';
 import { Templates, CvTemplates, Vcards } from './pages/Galleries';
 import { Blogs, BlogDetails } from './pages/Blog';
 import { Contact, Faqs, DynamicPage, Users } from './pages/Misc';
-import { Register, Login } from './pages/Register';
+import { Register, Login, ForgotPassword, ResetPassword } from './pages/Register';
 import { Checkout } from './pages/Checkout';
 import { Success } from './pages/Success';
 
@@ -34,6 +34,9 @@ function AppRoutes() {
       <Route path="/membership/trial/success" element={<Success />} />
       <Route path="/membership/offline/success" element={<Success />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot" element={<ForgotPassword />} />
+      <Route path="/password/reset" element={<ForgotPassword />} />
+      <Route path="/password/reset/:token/email/:email" element={<ResetPassword />} />
       <Route path="*" element={<Home />} />
     </Routes>
   );

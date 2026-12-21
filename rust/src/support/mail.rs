@@ -210,6 +210,33 @@ pub async fn send_contact_message(
     send_mail(&config, &mail).await
 }
 
+/// Password reset link email (`POST /password/email`).
+pub async fn send_password_reset_email(
+    language_id: i64,
+    to: &str,
+    reset_url: &str,
+    website_title: &str,
+) -> Result<(), String> {
+    if to.trim().is_empty() {
+        return Err("Recipient address is empty".to_string());
+    }
+    let config = load_smtp_config(language_id).await?;
+    let safe_url = html_escape(reset_url);
+    let safe_title = html_escape(website_title);
+    let html = format!(
+        "<p>Hello,</p><p>You requested a password reset for your {safe_title} account.</p><p><a href=\"{safe_url}\">Reset Password</a></p><p>This link will expire in 60 minutes. If you did not request a password reset, you can safely ignore this email.</p>"
+    );
+    let mail = MailMessage {
+        to: to.to_string(),
+        to_name: String::new(),
+        subject: format!("{} - Reset Password", website_title),
+        html,
+        reply_to: None,
+        attachments: Vec::new(),
+    };
+    send_mail(&config, &mail).await
+}
+
 /// Membership confirmation + invoice PDF email.
 pub async fn send_invoice_email(d: &InvoiceMail<'_>) -> Result<(), String> {
     let package_price = package_price_text(d.package_price, d.currency, d.currency_position);

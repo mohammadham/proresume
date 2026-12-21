@@ -237,3 +237,13 @@
 - **بیلد فرانت‌اند:** `npm run build` موفق (`index-oTOrLL7p.js`، 68.97 kB gzip) و کپی در `rust/public/react/` انجام شد.
 - **اولین تست‌های واحد Rust (`helpers.rs`):** ۸ تست واحد (`validation_summary`, `nl2br`, `urlencode`, `split_lines`/`split_comma`, `json_array`, `resolve_menu_links`, `is_valid_email`, `full_name`) اضافه و با toolchain MSVC VS2022 اجرا شدند: **8 passed; 0 failed**.
 - **بازبینی:** `git diff` بررسی شد؛ تنها فایل‌های مربوط به همین اسلایس تغییر کرده‌اند و نسخه PHP دست‌نخورده است. (ری‌استارت باینری زنده `proresume-rust` روی پورت `8010` پس از بیلد جدید در محیط میزبان انجام شود.)
+
+## ۱۹. خروج وب و بازیابی/ریست رمز عبور (`auth.rs` + صفحات SPA)
+- **خروج وب (`GET /user/logout`):** حذف `user_id` و `link` از نشست، فراخوانی `session.regenerate()` و ریدایرکت به `/login` (مطابق `User\Auth\LoginController@logout`).
+- **بازیابی و ریست رمز سازگار با Laravel (`password_resets`):**
+  - مسیرهای بک‌اند: `POST /password/email` (همچنین alias `POST /forgot`) و `POST /password/reset`.
+  - مسیرهای SPA: `GET /password/reset`، `GET /forgot` و `GET /password/reset/{token}/email/{email}`.
+  - تولید توکن تصادفی ۶۰ کاراکتری با `laravel::str::random`، ذخیره هش bcrypt در جدول `password_resets` با انقضای ۶۰ دقیقه، ارسال لینک با `support::mail::send_password_reset_email`، و بازنشانی شمارنده تلاش‌های ناموفق (`login_attempts = 0, status = 1`) پس از تغییر رمز.
+- **صفحات SPA:** کامپوننت‌های `ForgotPassword` و `ResetPassword` در `frontend/src/pages/Register.jsx` و مسیرها در `frontend/src/main.jsx`؛ بیلد موفق (`index-BG-RdaSN.js`، 69.55 kB gzip) و کپی در `rust/public/react/`.
+- **تست‌های واحد Rust:** ۲ تست جدید برای `validate_reset_email` و `validate_reset_password_input` اضافه شد. مجموع تست‌های واحد: **10 passed; 0 failed**.
+- **نکته باقی‌مانده:** ارسال واقعی ایمیل ریست و جریان کامل در مرورگر روی دیتابیس زنده باید پس از بیلد مجدد باینری `proresume-rust` روی میزبان تست شود.
