@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -131,6 +131,15 @@ pub fn routes(route: &mut Router) {
         route.post("/ulinks/{id}/delete", extras::admin_ulinks_delete);
         route.get("/cache-clear", ops::admin_cache_clear);
         route.get("/push-notification", ops::admin_push_page);
+        route.post("/languages/store", admin_cms::languages_store);
+        route.post("/languages/{id}/default", admin_cms::languages_default);
+        route.get("/features", admin_cms::features_index);
+        route.post("/features/store", admin_cms::features_store);
+        route.post("/features/{id}/delete", admin_cms::features_delete);
+        route.get("/testimonials", admin_cms::testimonials_index);
+        route.post("/testimonials/{id}/delete", admin_cms::testimonials_delete);
+        route.get("/partners", admin_cms::partners_index);
+        route.post("/partners/{id}/delete", admin_cms::partners_delete);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);

@@ -363,3 +363,9 @@
 - `GET /user/qr-code`: نمایش URL پروفایل و QR کدهای ذخیره‌شده کاربر (`user_qr_codes`).
 - `GET /admin/cache-clear`: پاک‌سازی کش و بازگشت به داشبورد ادمین.
 - `GET /admin/push-notification`: نمایش آمار مهمانان و مشترکین Web Push (`guests`, `push_subscriptions`).
+
+## ۳۵. مدیریت CMS صفحه اصلی و زبان‌ها در پنل ادمین (`admin_cms.rs`)
+- زبان‌ها: `POST /admin/languages/store` و `POST /admin/languages/{id}/default`.
+- ویژگی‌ها: `GET /admin/features`، `POST /admin/features/store` و `POST /admin/features/{id}/delete`.
+- نظرات مشتریان: `GET /admin/testimonials` و `POST /admin/testimonials/{id}/delete`.
+- همکاران: `GET /admin/partners` و `POST /admin/partners/{id}/delete`.

@@ -1,3 +1,4 @@
+pub mod admin_cms;
 pub mod admin_crud;
 pub mod admin_crud_more;
 pub mod admin_panel;
