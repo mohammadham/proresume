@@ -35,7 +35,7 @@ export function Success() {
                 <React.Fragment>
                   <h1>{t('payment_success')}</h1>
                   <p className="paragraph-text">{t('extend_success_msg')}</p>
-                  <a href={routeUrl('/login')}>{t('Go to Dashboard')}</a>
+                  <a href={routeUrl('/')}>{t('Go to Home')}</a>
                 </React.Fragment>
               ) : (
                 <React.Fragment>

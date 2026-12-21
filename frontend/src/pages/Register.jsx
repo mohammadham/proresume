@@ -171,18 +171,18 @@ export function Login() {
       credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': getCsrf() },
     })
-      .then(async (r) => {
-        if (r.ok) {
+      .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
+      .then(({ ok, data: d }) => {
+        if (ok && d && d.ok) {
           window.location.href = routeUrl('/');
-          return null;
+          return;
         }
-        return r.json();
-      })
-      .then((d) => {
         if (d && (d.message || d.errors)) {
-          window.toastr && window.toastr.error(d.message || Object.values(d.errors)[0][0]);
+          const first = d.errors ? Object.values(d.errors)[0] : null;
+          window.toastr && window.toastr.error(d.message || (Array.isArray(first) ? first[0] : first));
         }
-      });
+      })
+      .catch(() => window.toastr && window.toastr.error(t('Credentials Does not Match')));
   }
 
   function getCsrf() {

@@ -33,13 +33,13 @@ export function isInternalLink(url) {
   if (!u || !u.startsWith('/')) return false;
   const prefix = `${BASE}/`;
   const rest = u.startsWith(prefix) ? u.slice(prefix.length) : u.replace(/^\//, '');
-  return /^((website-templates|cv-templates|vcards|users|contact|faqs|blogs|pricing|success|login)(\/|$)|blog\/|p\/|registration\/)/.test(rest);
+  return /^((website-templates|cv-templates|vcards|users|contact|faqs|blogs|pricing|success|login)(\/|$)|blog\/|p\/|registration\/|membership\/)/.test(rest);
 }
 
 /** CSRF token for cross-connect POSTs (contact, subscribe, register, coupon).
  *  The SPA shell injects <meta name="csrf-token">; a cookie/localStorage
  *  fallback exists for the rare SPA navigation that straddles a fresh session. */
-export const csfrHeader = () => {
+export const csrfHeader = () => {
   const meta = document.querySelector('meta[name="csrf-token"]');
   if (meta && meta.getAttribute('content')) {
     return { 'X-CSRF-TOKEN': meta.getAttribute('content'), 'X-Requested-With': 'XMLHttpRequest' };

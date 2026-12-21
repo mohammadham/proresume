@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
-import { api } from './api';
+import { api, csrfHeader } from './api';
 import { setBootstrap } from './store';
 import { BootstrapProvider } from './store-hooks';
 import { Home } from './pages/Home';
@@ -31,6 +31,8 @@ function AppRoutes() {
       <Route path="/registration/step-1/:status/:id" element={<Register />} />
       <Route path="/registration/final-step" element={<Checkout />} />
       <Route path="/success" element={<Success />} />
+      <Route path="/membership/trial/success" element={<Success />} />
+      <Route path="/membership/offline/success" element={<Success />} />
       <Route path="/login" element={<Login />} />
       <Route path="*" element={<Home />} />
     </Routes>
@@ -52,26 +54,28 @@ function pathPrefix(base) {
 
 fetch(api('/api/front/bootstrap'), { credentials: 'same-origin' })
   .then((r) => r.json())
-  .then((d) => { setBootstrap(d, siteBase); ReactDOM.createRoot(document.getElementById('root')).render(
-    <BootstrapProvider value={d}>
-      <BrowserRouter basename={pathPrefix(siteBase)}>
-        <AppRoutes />
-      </BrowserRouter>
-    </BootstrapProvider>
-  ); })
+  .then((d) => {
+    setBootstrap(d, siteBase);
+    ReactDOM.createRoot(document.getElementById('root')).render(
+      <BootstrapProvider value={d}>
+        <BrowserRouter basename={pathPrefix(siteBase)}>
+          <AppRoutes />
+        </BrowserRouter>
+      </BootstrapProvider>
+    );
+    if (d && d.user) { document.body.dataset.auth = '1'; document.body.classList.add('auth-user'); }
+    document.getElementById('root').dataset.appReady = '';
+
+    const FL = d.flash;
+    if (FL) {
+      const show = () => {
+        if (!window.toastr) return;
+        if (FL.success) window.toastr.success(FL.success);
+        if (FL.error) window.toastr.error(FL.error);
+        if (FL.warning) window.toastr.warning(FL.warning);
+      };
+      show();
+      fetch(api('/api/front/flash-clear'), { method: 'POST', credentials: 'same-origin', headers: csrfHeader() });
+    }
+  })
   .catch(() => { ReactDOM.createRoot(document.getElementById('root')).render(<h3 style={{textAlign:'center',paddingTop:'30vh'}}>خطا در بارگیری داده‌ها</h3>); });
-
-if (d && d.user) { document.body.dataset.auth = '1'; document.body.classList.add('auth-user'); }
-
-document.getElementById('root').dataset.appReady = '';
-
-const FL = d.flash;
-if (FL) {
-  if (window.toastr) {
-    if (FL.success) window.toastr.success(FL.success);
-    if (FL.error) window.toastr.error(FL.error);
-    if (FL.warning) window.toastr.warning(FL.warning);
-  }
-  const csrf = ((document.querySelector('meta[name="csrf-token"]') || {}).content || '');
-  fetch(api('/api/front/flash-clear'), { method: 'POST', credentials: 'same-origin', headers: csfrHeader() });
-}

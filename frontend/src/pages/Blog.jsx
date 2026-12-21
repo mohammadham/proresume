@@ -99,7 +99,7 @@ export function BlogDetails() {
   }, [id]);
 
   // disqus comments live only on the blog-details page, exactly like the blade template
-  const disqus = (data.bs && data.bs.disqus) || {};
+  const disqus = (page && page.disqus) || {};
   useEffect(() => {
     if (!page || !disqus.enabled || !disqus.shortname) return;
     const s = document.createElement('script');
