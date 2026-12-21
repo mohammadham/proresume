@@ -347,3 +347,8 @@
   - `GET /admin/offline-gateways` و `POST /admin/offline-gateways/{id}/toggle`.
   - `GET /admin/ulinks`، `POST /admin/ulinks/store` و `POST /admin/ulinks/{id}/delete`.
 - **میکروسایت مستأجر:** `GET /{username}/services` و `GET /{username}/portfolios`.
+
+## ۳۲. تنظیمات زمان‌بندی نوبت‌دهی کاربر (`user_appointments.rs`)
+- `GET /user/holidays`، `POST /user/holidays/store` و `POST /user/holidays/{id}/delete` (مدیریت روزهای تعطیل کاربر).
+- `GET /user/days` و `POST /user/days/{id}/toggle` (مدیریت روزهای باز/تعطیل هفتگی برای نوبت‌دهی).
+- **تست واحد:** افزودن `valid_iso_date_checks_bounds`؛ مجموع تست‌ها: **21 passed; 0 failed**.

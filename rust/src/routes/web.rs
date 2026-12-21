@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, spa, user_appointments, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -75,6 +75,11 @@ pub fn routes(route: &mut Router) {
         route.post("/domains/request", domains::user_domains_request);
         route.get("/messages", extras::user_messages_index);
         route.post("/messages/{id}/delete", extras::user_messages_delete);
+        route.get("/holidays", user_appointments::holidays_index);
+        route.post("/holidays/store", user_appointments::holidays_store);
+        route.post("/holidays/{id}/delete", user_appointments::holidays_delete);
+        route.get("/days", user_appointments::days_index);
+        route.post("/days/{id}/toggle", user_appointments::days_toggle);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
