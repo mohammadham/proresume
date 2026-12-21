@@ -139,6 +139,13 @@ fn user_nav(active: &str) -> Vec<NavItem<'static>> {
         NavItem { label: "Change Password", href: "/user/change-password", active: active == "password" },
         NavItem { label: "Followers", href: "/user/follower-list", active: active == "followers" },
         NavItem { label: "Following", href: "/user/following-list", active: active == "following" },
+        NavItem { label: "QR Codes", href: "/user/qr-code", active: false },
+        NavItem { label: "API Integration", href: "/user/api-integration", active: false },
+        NavItem { label: "Watermark & Enamad", href: "/user/watermark-enamad", active: false },
+        NavItem { label: "Custom Domain", href: "/user/domains", active: false },
+        NavItem { label: "Messages", href: "/user/messages", active: false },
+        NavItem { label: "Weekly Days", href: "/user/days", active: false },
+        NavItem { label: "Holidays", href: "/user/holidays", active: false },
         NavItem { label: "Logout", href: "/user/logout", active: false },
     ]
 }

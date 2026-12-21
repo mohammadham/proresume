@@ -20,4 +20,5 @@ pub mod spa;
 pub mod user_appointments;
 pub mod user_crud;
 pub mod user_crud_more;
+pub mod user_integrations;
 pub mod user_panel;

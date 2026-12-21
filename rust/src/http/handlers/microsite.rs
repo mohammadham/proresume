@@ -29,6 +29,12 @@ struct TenantBsRow {
     theme: Option<String>,
     base_color: Option<String>,
     website_title: Option<String>,
+    watermark_status: i64,
+    watermark_text: Option<String>,
+    watermark_url: Option<String>,
+    enamad_status: i64,
+    enamad_site_id: Option<String>,
+    enamad_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -162,7 +168,10 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
     }
     let uid = u.id;
     let bs = db::query!(
-        "SELECT theme, base_color, website_title FROM user_basic_settings WHERE user_id = {uid} LIMIT 1"
+        "SELECT theme, base_color, website_title, \
+                COALESCE(watermark_status, 0) AS watermark_status, watermark_text, watermark_url, \
+                COALESCE(enamad_status, 0) AS enamad_status, enamad_site_id, enamad_code \
+         FROM user_basic_settings WHERE user_id = {uid} LIMIT 1"
     )
     .select_one_as::<TenantBsRow>()
     .await?;
@@ -259,6 +268,29 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         None => String::new(),
     };
 
+    let mut badges_html = String::new();
+    if let Some(b) = &bs {
+        if b.watermark_status == 1 {
+            let wm_txt = b.watermark_text.as_deref().filter(|s| !s.is_empty()).unwrap_or("Powered by ProResume");
+            let wm_url = b.watermark_url.as_deref().filter(|s| !s.is_empty()).unwrap_or("/");
+            badges_html.push_str(&format!(
+                "<a class=\"wm-badge\" href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
+                esc(wm_url),
+                esc(wm_txt),
+            ));
+        }
+        if b.enamad_status == 1 {
+            let sid = b.enamad_site_id.as_deref().unwrap_or("");
+            let code = b.enamad_code.as_deref().unwrap_or("");
+            if !sid.is_empty() && !code.is_empty() {
+                badges_html.push_str(&format!(
+                    "<div style=\"margin-top:12px\"><a referrerpolicy=\"origin\" target=\"_blank\" href=\"https://trustseal.enamad.ir/?id={}&amp;Code={}\"><img referrerpolicy=\"origin\" src=\"https://trustseal.enamad.ir/logo.aspx?id={}&amp;Code={}\" alt=\"Enamad\" style=\"max-height:72px\"></a></div>",
+                    esc(sid), esc(code), esc(sid), esc(code),
+                ));
+            }
+        }
+    }
+
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title>
@@ -274,6 +306,9 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
 .skill{{margin-bottom:12px}}.skill-top{{display:flex;justify-content:space-between;font-size:14px;margin-bottom:4px}}
 .bar{{height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden}}.bar div{{height:100%;background:var(--accent)}}
 .soc{{display:inline-block;color:#fff;background:rgba(255,255,255,.15);padding:6px 12px;border-radius:99px;margin:4px;text-decoration:none;font-size:13px}}
+.nav-sub{{margin-top:16px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}}
+.nav-sub a{{color:#fff;border:1px solid rgba(255,255,255,.4);padding:6px 14px;border-radius:99px;text-decoration:none;font-size:13px}}
+.wm-badge{{position:fixed;bottom:16px;right:16px;background:var(--accent);color:#fff;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:600;text-decoration:none;box-shadow:0 6px 18px rgba(0,0,0,.18);z-index:50}}
 .muted{{color:var(--muted);font-size:13px}}h2{{margin-top:34px;border-bottom:2px solid var(--accent);display:inline-block;padding-bottom:4px}}
 footer{{text-align:center;color:var(--muted);padding:30px 20px;font-size:13px}}
 </style></head><body>
@@ -282,6 +317,12 @@ footer{{text-align:center;color:var(--muted);padding:30px 20px;font-size:13px}}
   <h1>{name}</h1>
   <p>{loc}</p>
   <div>{social_html}</div>
+  <nav class="nav-sub">
+    <a href="/{uname}/services">Services</a>
+    <a href="/{uname}/portfolios">Portfolio</a>
+    <a href="/{uname}/blogs">Blogs</a>
+    <a href="/{uname}/contact">Contact</a>
+  </nav>
 </header>
 <main class="wrap">
   {skills_sec}
@@ -289,12 +330,13 @@ footer{{text-align:center;color:var(--muted);padding:30px 20px;font-size:13px}}
   {exp_sec}
   {pf_sec}
 </main>
-<footer>Powered by <a href="/">ProResume</a></footer>
+<footer>Powered by <a href="/">ProResume</a>{badges_html}</footer>
 </body></html>"#,
         title = esc(title),
         accent = accent,
         photo_html = photo_html,
         name = esc(full_name),
+        uname = esc(&username),
         loc = esc(&format!(
             "{} {}",
             u.city.as_deref().unwrap_or(""),
@@ -305,6 +347,7 @@ footer{{text-align:center;color:var(--muted);padding:30px 20px;font-size:13px}}
         services_sec = if srv_html.is_empty() { String::new() } else { format!("<h2>Services</h2><div class=\"grid\">{}</div>", srv_html) },
         exp_sec = if exp_html.is_empty() { String::new() } else { format!("<h2>Experience</h2><div class=\"grid\">{}</div>", exp_html) },
         pf_sec = if pf_html.is_empty() { String::new() } else { format!("<h2>Portfolio</h2><div class=\"grid\">{}</div>", pf_html) },
+        badges_html = badges_html,
     );
     Ok(html_response(html))
 }

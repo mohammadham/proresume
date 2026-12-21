@@ -384,3 +384,12 @@
   - `GET|POST /balepay/success` و `GET /balepay/cancel/membership`
   - `POST /nowpayments/ipn` و `GET /nowpayments/cancel`
 - **تست واحد:** افزودن ۲ تست جدید (`registry_contains_iranian_balepay_c2c_and_crypto`, `c2c_validators_enforce_tracking_and_last4`)؛ مجموع تست‌ها: **23 passed; 0 failed**.
+
+## ۳۸. پورت API Integration، استان/شهر، Watermark و اینماد کاربر + بهبود ریسپانسیو SSR (`user_integrations.rs`, `microsite.rs`, `ssr.rs`)
+- **تکمیل ویژگی‌های جامانده از `updater/`:**
+  - `GET /user/api-integration`، `POST /user/api-integration/update`، `POST /user/api-integration/regenerate-key`، `POST /user/api-integration/profile` و `GET /user/api-integration/cities/{province_id}` (متصل به جداول `api_integrations`، `provinces` و `cities`).
+  - `GET /user/watermark-enamad` و `POST /user/watermark-enamad/update` (ذخیره در `user_basic_settings`).
+- **میکروسایت مستأجر (`microsite.rs`):** نمایش نشان واترمارک، نماد اینماد اختصاصی کاربر و منوی ناوبری زیرصفحات (`Services`, `Portfolio`, `Blogs`, `Contact`).
+- **بهبود ریسپانسیو و UX (`ssr.rs`):** افزودن `.table-wrap` با اسکرول افقی لمسی برای جداول، `width: 100%` روی فیلدها، افکت hover روی دکمه‌ها و چیدمان موبایل‌دوست سایدبار در عرض کمتر از `768px`.
+- **همگام‌سازی منوها:** افزودن لینک‌های جدید به سایدبارهای `user_panel.rs` و `admin_panel.rs`.
+- **تست واحد:** افزودن `validates_app_type_and_coordinates`؛ مجموع تست‌ها: **24 passed; 0 failed**.

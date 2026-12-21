@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -81,6 +81,13 @@ pub fn routes(route: &mut Router) {
         route.get("/days", user_appointments::days_index);
         route.post("/days/{id}/toggle", user_appointments::days_toggle);
         route.get("/qr-code", ops::user_qr_codes);
+        route.get("/api-integration", user_integrations::index);
+        route.post("/api-integration/update", user_integrations::update);
+        route.post("/api-integration/regenerate-key", user_integrations::regenerate_key);
+        route.post("/api-integration/profile", user_integrations::update_profile);
+        route.get("/api-integration/cities/{province_id}", user_integrations::cities);
+        route.get("/watermark-enamad", user_integrations::wm_enamad_index);
+        route.post("/watermark-enamad/update", user_integrations::wm_enamad_update);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);

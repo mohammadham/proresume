@@ -111,14 +111,16 @@ body{{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
 .card{{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:18px}}
 .stat-label{{font-size:12px;color:var(--muted);margin-bottom:4px}}
 .stat-val{{font-size:26px;font-weight:700;color:var(--base)}}
-table{{width:100%;border-collapse:collapse;font-size:14px}}
+.table-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch;width:100%}}
+table{{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}}
 th,td{{text-align:start;padding:10px 12px;border-bottom:1px solid var(--border)}}
 th{{color:var(--muted);font-weight:600;background:#f8fafc}}
 .form-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}}
 .field{{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}}
 .field label{{font-size:13px;font-weight:600}}
-.field input,.field textarea,.field select{{padding:9px 11px;border:1px solid var(--border);border-radius:8px;font:inherit;background:#fff}}
-.btn{{display:inline-block;background:var(--base);color:#fff;border:0;padding:10px 18px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}}
+.field input,.field textarea,.field select{{padding:9px 11px;border:1px solid var(--border);border-radius:8px;font:inherit;background:#fff;width:100%}}
+.btn{{display:inline-block;background:var(--base);color:#fff;border:0;padding:10px 18px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;transition:opacity .15s}}
+.btn:hover{{opacity:.9}}
 .btn-outline{{background:transparent;color:var(--text);border:1px solid var(--border)}}
 .badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}}
 .badge-ok{{background:#dcfce7;color:#166534}}
@@ -127,7 +129,7 @@ th{{color:var(--muted);font-weight:600;background:#f8fafc}}
 .alert{{padding:10px 14px;border-radius:8px;margin-bottom:16px;font-size:14px}}
 .alert-ok{{background:#dcfce7;color:#166534;border:1px solid #86efac}}
 .alert-err{{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5}}
-@media(max-width:768px){{.shell{{flex-direction:column}}.sidebar{{width:100%}}}}
+@media(max-width:768px){{.shell{{flex-direction:column}}.sidebar{{width:100%;display:flex;flex-wrap:wrap;gap:6px;padding:12px}}.brand{{width:100%;border-bottom:1px solid #1e293b;padding:0 0 8px;margin-bottom:4px}}.nav-item{{margin-bottom:0;padding:6px 10px;font-size:13px}}.content{{padding:14px}}.topbar{{padding:10px 14px}}}}
 </style>
 </head>
 <body>
