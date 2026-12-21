@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -112,7 +112,10 @@ pub fn routes(route: &mut Router) {
         route.get("/menus", admin_crud_more::menus_index);
         route.post("/menus/update", admin_crud_more::menus_update);
         route.get("/roles", admin_crud_more::roles_index);
+        route.post("/roles/store", admin_roles::roles_store);
+        route.post("/roles/{id}/delete", admin_roles::roles_delete);
         route.get("/admins", admin_crud_more::admins_index);
+        route.post("/admins/{id}/toggle", admin_roles::admins_toggle);
         route.get("/seo", admin_crud_more::seo_index);
         route.post("/seo/update", admin_crud_more::seo_update);
         route.get("/popups", admin_crud_more::popups_index);
