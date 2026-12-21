@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -73,6 +73,8 @@ pub fn routes(route: &mut Router) {
         route.post("/cvs/{id}/delete", user_crud_more::cvs_delete);
         route.get("/domains", domains::user_domains_index);
         route.post("/domains/request", domains::user_domains_request);
+        route.get("/messages", extras::user_messages_index);
+        route.post("/messages/{id}/delete", extras::user_messages_delete);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
@@ -114,6 +116,13 @@ pub fn routes(route: &mut Router) {
         route.get("/socials", domains::admin_socials_index);
         route.post("/socials/store", domains::admin_socials_store);
         route.post("/socials/{id}/delete", domains::admin_socials_delete);
+        route.get("/mail-templates", extras::admin_mail_templates);
+        route.post("/mail-templates/{id}/update", extras::admin_mail_templates_update);
+        route.get("/offline-gateways", extras::admin_offline_gateways);
+        route.post("/offline-gateways/{id}/toggle", extras::admin_offline_gateways_toggle);
+        route.get("/ulinks", extras::admin_ulinks_index);
+        route.post("/ulinks/store", extras::admin_ulinks_store);
+        route.post("/ulinks/{id}/delete", extras::admin_ulinks_delete);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);
@@ -207,6 +216,8 @@ pub fn routes(route: &mut Router) {
     route.get("/{username}/vcard/{id}", microsite::vcard);
     route.get("/{username}/cv/{id}", microsite::cv);
     route.get("/{username}/blogs", microsite::blogs);
+    route.get("/{username}/services", extras::microsite_services);
+    route.get("/{username}/portfolios", extras::microsite_portfolios);
     route.get("/{username}/contact", microsite::contact_form);
     route.post("/{username}/contact", microsite::contact_submit);
     route.get("/{username}", microsite::profile);

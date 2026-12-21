@@ -339,3 +339,11 @@
 - **ادمین:** `GET /admin/domains` و `POST /admin/domains/{id}/status` (تأیید/رد درخواست دامنه اختصاصی).
 - **شبکه‌های اجتماعی سایت:** `GET /admin/socials`، `POST /admin/socials/store` و `POST /admin/socials/{id}/delete`.
 - **تست واحد:** افزودن `normalize_domain_strips_scheme_and_rejects_invalid`؛ مجموع تست‌ها: **20 passed; 0 failed**.
+
+## ۳۱. صندوق پیام کاربر، قالب ایمیل، درگاه آفلاین، لینک‌های مفید و زیرصفحات میکروسایت (`extras.rs`)
+- **کاربر:** `GET /user/messages` و `POST /user/messages/{id}/delete` (صندوق پیام‌های تماس مستأجر).
+- **ادمین:**
+  - `GET /admin/mail-templates` و `POST /admin/mail-templates/{id}/update` (ویرایش قالب ایمیل‌ها).
+  - `GET /admin/offline-gateways` و `POST /admin/offline-gateways/{id}/toggle`.
+  - `GET /admin/ulinks`، `POST /admin/ulinks/store` و `POST /admin/ulinks/{id}/delete`.
+- **میکروسایت مستأجر:** `GET /{username}/services` و `GET /{username}/portfolios`.
