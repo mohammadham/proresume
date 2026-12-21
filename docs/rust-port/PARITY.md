@@ -32,6 +32,11 @@
 | Push و کران‌جاب‌ها | `PushController`, `CronJobController` | نوتیفیکیشن و تمدید/انقضای خودکار |
 | یکپارچه‌سازی پیامک/واتساپ/تاوک | `resources/views/front/layout.blade.php` و تنظیمات | اسکریپت‌ها در SPA از bootstrap خوانده می‌شوند ولی همه رفتارها بازسازی نشده |
 
+## مقایسه و افزوده‌های جدید (بخش ۱۰ از `RUST_PORT_CHANGES.md`)
+
+- اضافه شد: تأیید ایمیل (`/register/mode/{mode}/verify/{token}` و `/register/verify/{token}`)، اشتراک Web Push (`POST /push`)، مسیرهای ایناماد (`/enamad/status`, `/enamad/logo`, `/enamad/verify`, `/enamad/verify/manual`)، تأیید واقعی reCAPTCHA با `siteverify` گوگل در ورود و فرم تماس، و aliasهای وب (`POST /coupon`, `/subscribe`, `/payment/instructions`, `/admin/contact-msg`, `GET /check/{username}/username`).
+- فهرست کامل شکاف‌های باقی‌مانده (پنل ادمین/کاربر، ۲۵ درگاه آنلاین و کاربر، میکروسایت‌ها، SMTP/فاکتور، بازیابی رمز، کران‌جاب) در `docs/rust-port/GAP_ANALYSIS.md` است.
+
 ## ریویو کامل (بخش ۹ از `RUST_PORT_CHANGES.md`)
 - رفع شد: آپلود رسید، MIME واقعی، قیمت سمت سرور، session fixation، open redirect، توکن تصادفی امن، XSS عنوان در `spa.rs`، `safe_rel`، خطای ۵۰۰ ثبت نوبت (ستون `user_id`)، `contact_number`، رزرو همزمان، مالکیت دسته، قالب `transaction_details` آفلاین، Disqus در بلاگ SPA، toast تکراری، لینک صفحه موفقیت.
 - باقی‌مانده: منوی SPA (`menus`/`socials` خالی است چون ستون‌های `basic_settings.menu` و `website_*` در دیتابیس نیستند و PHP هم همین را برمی‌گرداند)، `membership.settings` زیرمجموعه `basic_extendeds`، نبود تراکنش در چک‌اوت، و بخش‌های پیاده‌نشده جدول بالا.

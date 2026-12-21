@@ -92,3 +92,16 @@
 - چک‌اوت Rust برخلاف PHP در یک تراکنش نیست؛ اگر ساخت رکوردی در وسط خطا بدهد ممکن است کاربر نیمه‌ساخته بماند. همچنین `payment_method` آفلاین هنوز به لیست درگاه‌های کاربر محدود نمی‌شود (مثل PHP).
 - سرویس‌های درگاه/پیامک/ایمیل و کدهای PHP ارجاعی تست نشده‌اند؛ فقط اندپوینت‌های ذکرشده با داده واقعی بررسی شدند. UI SPA با مرورگر مشاهده نشد و فقط بیلد و پاسخ ۲۰۰ آن بررسی شد.
 - سازگاری هش رمز PHP با `laravel::hash::check` روی هش واقعی کاربر تست نشد (ورود با کاربر ساخته‌شده توسط خود Rust تست شد؛ کاربران واقعی رمزشان در دسترس نبود).
+
+## ۱۰. مقایسه کامل PHP و Rust و افزوده‌های مرحله بعد
+مقایسه کامل مسیرها و کنترلرهای PHP با Rust در `docs/rust-port/GAP_ANALYSIS.md` ثبت شد (۱۵۷ کنترلر، ۳۶٬۵۰۰ خط، ۴۰۶ ویو). بخش‌های عمومی و سیستمی که در Rust نبودند اضافه شدند:
+
+- **تأیید ایمیل (`misc.rs`):** مسیرهای `GET /register/mode/{mode}/verify/{token}` و `GET /register/verify/{token}`؛ یافتن کاربر با `verification_link`، ست کردن `email_verified=1`، برای `mode=online` ورود با نشست جدید، و پیام flash. تست شد: کاربر تستی تأیید و به `/login` هدایت شد (رکورد حذف شد).
+- **اشتراک Web Push (`POST /push`):** اعتبارسنجی `endpoint` و `keys.auth` و `keys.p256dh` (۴۲۲ با پیام‌های استاندارد)، ساخت/یافتن `guests` و درج/به‌روزرسانی `push_subscriptions` با `subscribable_type=App\Models\Guest`؛ پاسخ `{"success":true}`. تست شد: با CSRF ۲۰۰ و ردیف ساخته شد، بدون CSRF ۴۰۳، ورودی خالی ۴۲۲ (ردیف تستی حذف شد).
+- **ایناماد (`misc.rs`):** `GET /enamad/status` (خروجی مشابه کنترلر PHP: `enamad_status`, `enamad_code`, `enamad_site_id`, `enamad_expire_date`, `enamad_logo_type`, `is_valid`)، `GET /enamad/logo`، و `POST /enamad/verify` و `/enamad/verify/manual` بدون CSRF مثل PHP؛ درخواست به `api.enamad.ir/v1/verify` با `site_id`, `secret_key`, `domain` و به‌روزرسانی `basic_settings` (۴۰۰/۵۰۲/۵۰۰ مثل PHP). تست زنده فقط برای status/logo انجام شد؛ verify به سرور بیرونی وابسته است و با داده canary فعلی صدا زده نشد.
+- **reCAPTCHA واقعی (`support/captcha.rs`):** در ورود وب و `contact-message` وقتی `is_recaptcha=1` باشد، توکن با `https://www.google.com/recaptcha/api/siteverify` بررسی می‌شود و خطای «Captcha error! try again later or contact site admin.» مطابق PHP برمی‌گردد. (در دیتابیس فعلی `is_recaptcha=0` است، پس مسیر خطا تست نشد.)
+- **aliasهای وب:** `GET /check/{username}/username` (تست: `true`/`false`)، `POST /subscribe` (تست ۲۰۰)، `POST /admin/contact-msg` (تست ۲۰۰)، `POST /coupon`، `POST /payment/instructions`.
+- **تست‌های رگرسیون:** `cargo build` موفق؛ `compare.js` همچنان ۱۱ اندپوینت IDENTICAL و bootstrap فقط `$.csrf` متفاوت؛ داده‌های تستی حذف شدند.
+
+### شکاف‌های باقی‌مانده (فهرست کامل در `GAP_ANALYSIS.md`)
+پنل کاربر (۴۰ کنترلر، ۲۱۰ ویو)، پنل ادمین (۴۱ کنترلر، ۱۰۷ ویو)، ۲۵ درگاه پرداخت آنلاین + ۲۵ درگاه کاربر، میکروسایت‌ها، ارسال ایمیل SMTP و فاکتور PDF (و در نتیجه بازیابی رمز و ثبت‌نام وب)، کران‌جاب و Push ارسال. این بخش‌ها نیاز به مرحله‌های جداگانه دارند.
