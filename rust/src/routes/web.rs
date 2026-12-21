@@ -27,9 +27,9 @@ pub fn routes(route: &mut Router) {
     // ---------- Web routes of the PHP reference that the SPA shares ----------
     route.get("/check/{username}/username", front_api::check_username);
     route.post("/subscribe", front_api::subscribe);
-    route.post("/coupon", front_api::coupon);
+    route.post("/coupon", front_api::coupon_web);
     route.post("/payment/instructions", front_api::payment_instructions);
-    route.post("/admin/contact-msg", front_api::contact_message);
+    route.post("/admin/contact-msg", misc::contact_web);
     route.post("/push", misc::push_store);
     route.get("/register/mode/{mode}/verify/{token}", misc::verify_email);
     route.get("/register/verify/{token}", misc::verify_email_legacy);

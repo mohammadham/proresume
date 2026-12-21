@@ -910,8 +910,7 @@ pub struct CouponInput {
     pub package_id: Option<String>,
 }
 
-pub async fn coupon(session: Session, request: Request) -> laravel::Result<Response> {
-    let input = request.parse::<CouponInput>()?;
+async fn coupon_status(session: &Session, input: &CouponInput) -> laravel::Result<String> {
     let lang_row: Option<LanguageRow> = if let Some(code) = session.get::<String>("lang") {
         db::query!("SELECT id, name, code, is_default, rtl FROM languages WHERE code = {code} LIMIT 1")
             .select_one_as::<LanguageRow>()
@@ -923,22 +922,22 @@ pub async fn coupon(session: Session, request: Request) -> laravel::Result<Respo
     let t = |key: &str| i18n::trans(&lang_code, key);
 
     if session.has("coupon") {
-        return Ok(Json(json!({"status": t("Coupon already applied")})).into_response());
+        return Ok(t("Coupon already applied"));
     }
     let code = input.coupon.clone().unwrap_or_default().trim().to_string();
     let package_id = input.package_id.clone().unwrap_or_default().trim().to_string();
     let row = db::query!(
-        "SELECT id, code, type, CAST(value AS DOUBLE) AS value, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, CAST(packages AS CHAR) AS packages, CAST(maximum_uses_limit AS CHAR) AS maximum_uses_limit, CAST(total_uses AS CHAR) AS total_uses FROM coupons WHERE code = {code} LIMIT 1"
+        "SELECT id, code, type AS coupon_type, CAST(value AS DOUBLE) AS value, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, CAST(packages AS CHAR) AS packages, CAST(maximum_uses_limit AS CHAR) AS maximum_uses_limit, CAST(total_uses AS CHAR) AS total_uses FROM coupons WHERE code = {code} LIMIT 1"
     )
     .select_one_as::<CouponRow>()
     .await?;
     let Some(coupon) = row else {
-        return Ok(Json(json!({"status": t("This coupon does not exist")})).into_response());
+        return Ok(t("This coupon does not exist"));
     };
     let total_uses: i64 = coupon.total_uses.as_deref().unwrap_or("0").trim().parse().unwrap_or(0);
     let max_limit: i64 = coupon.maximum_uses_limit.as_deref().unwrap_or("0").trim().parse().unwrap_or(0);
     if max_limit != 999999 && total_uses >= max_limit {
-        return Ok(Json(json!({"status": t("This coupon reached maximum limit")})).into_response());
+        return Ok(t("This coupon reached maximum limit"));
     }
     let packages = helpers::json_array(coupon.packages.as_deref());
     let pid_i64: i64 = package_id.parse().unwrap_or(-1);
@@ -947,7 +946,7 @@ pub async fn coupon(session: Session, request: Request) -> laravel::Result<Respo
         p_trim == package_id || p_trim.parse::<i64>().ok() == Some(pid_i64)
     });
     if !package_match {
-        return Ok(Json(json!({"status": t("This coupon is not valid for this package")})).into_response());
+        return Ok(t("This coupon is not valid for this package"));
     }
     let today_raw = fmt_today("%Y-%m-%d").await?;
     let today = helpers::parse_date_ymd(&today_raw);
@@ -958,7 +957,7 @@ pub async fn coupon(session: Session, request: Request) -> laravel::Result<Respo
         _ => false,
     };
     if !in_range {
-        return Ok(Json(json!({"status": t("This coupon does not exist")})).into_response());
+        return Ok(t("This coupon does not exist"));
     }
     let package = db::query!("SELECT price FROM packages WHERE id = {pid_i64} LIMIT 1")
         .select_one_as::<PriceRow>()
@@ -973,7 +972,21 @@ pub async fn coupon(session: Session, request: Request) -> laravel::Result<Respo
     let amount = (raw_amount * 100.0).round() / 100.0;
     session.put("coupon", code);
     session.put("coupon_amount", amount);
-    Ok(Json(json!({"status": "success"})).into_response())
+    Ok("success".to_string())
+}
+
+/// JSON wrapper used by the SPA (`/api/front/coupon`).
+pub async fn coupon(session: Session, request: Request) -> laravel::Result<Response> {
+    let input = request.parse::<CouponInput>()?;
+    let status = coupon_status(&session, &input).await?;
+    Ok(Json(json!({"status": status})).into_response())
+}
+
+/// Legacy web route (`POST /coupon`) returns the plain status text, like PHP.
+pub async fn coupon_web(session: Session, request: Request) -> laravel::Result<Response> {
+    let input = request.parse::<CouponInput>()?;
+    let status = coupon_status(&session, &input).await?;
+    Ok(laravel::view::Html::raw(status).into_response())
 }
 
 #[derive(Debug, Serialize, db::FromRow)]
@@ -1191,7 +1204,8 @@ pub async fn contact_message(
         }
     }
     if !errors.is_empty() {
-        return Ok(Json(json!({"errors": errors}))
+        let message = helpers::validation_summary(&errors);
+        return Ok(Json(json!({"message": message, "errors": errors}))
             .into_response()
             .with_status(StatusCode::UNPROCESSABLE_ENTITY));
     }

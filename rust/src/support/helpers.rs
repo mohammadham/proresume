@@ -1,5 +1,32 @@
 use serde_json::{json, Value};
 
+/// Laravel's validation summary message: the first error, plus
+/// " (and N more error(s))" when there are more.
+pub fn validation_summary(errors: &serde_json::Map<String, Value>) -> String {
+    let mut messages: Vec<&str> = Vec::new();
+    for value in errors.values() {
+        if let Some(list) = value.as_array() {
+            for item in list {
+                if let Some(text) = item.as_str() {
+                    messages.push(text);
+                }
+            }
+        } else if let Some(text) = value.as_str() {
+            messages.push(text);
+        }
+    }
+    match messages.split_first() {
+        None => "The given data was invalid.".to_string(),
+        Some((first, rest)) if rest.is_empty() => first.to_string(),
+        Some((first, rest)) => format!(
+            "{} (and {} more error{})",
+            first,
+            rest.len(),
+            if rest.len() > 1 { "s" } else { "" }
+        ),
+    }
+}
+
 /// PHP `nl2br($s)` (XHTML `<br />`, keeps the original line break).
 pub fn nl2br(input: &str) -> String {
     let mut out = String::with_capacity(input.len());

@@ -722,8 +722,9 @@ pub async fn login(session: Session, site: Section<Site>, request: Request) -> l
         push_error(&mut errors, "password", "The password field is required.");
     }
     if !errors.is_empty() {
+        let message = helpers::validation_summary(&errors);
         return Ok(Json(json!({
-            "message": "The given data was invalid.",
+            "message": message,
             "errors": errors,
         }))
         .into_response()
@@ -740,9 +741,12 @@ pub async fn login(session: Session, site: Section<Site>, request: Request) -> l
     if is_recaptcha == 1 {
         let token = input.recaptcha.clone().unwrap_or_default();
         let captcha_error = |message: String| -> Response {
+            let mut errors = Map::new();
+            push_error(&mut errors, "g-recaptcha-response", message.clone());
+            let summary = helpers::validation_summary(&errors);
             Json(json!({
-                "message": "The given data was invalid.",
-                "errors": {"g-recaptcha-response": [message]},
+                "message": summary,
+                "errors": errors,
             }))
             .into_response()
             .with_status(StatusCode::UNPROCESSABLE_ENTITY)

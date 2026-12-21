@@ -10,7 +10,9 @@ use laravel::time::ToSpan;
 use serde_json::{json, Map, Value};
 
 use crate::config::site::Site;
+use crate::http::handlers::front_api;
 use crate::support::captcha;
+use crate::support::helpers;
 
 fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<String>) {
     let entry = errors
@@ -58,8 +60,9 @@ pub async fn push_store(request: Request) -> laravel::Result<Response> {
         push_error(&mut errors, "keys.p256dh", "The keys.p256dh field is required.");
     }
     if !errors.is_empty() {
+        let message = helpers::validation_summary(&errors);
         return Ok(Json(json!({
-            "message": "The given data was invalid.",
+            "message": message,
             "errors": errors,
         }))
         .into_response()
@@ -102,6 +105,29 @@ pub async fn push_store(request: Request) -> laravel::Result<Response> {
         }
     }
     Ok(Json(json!({ "success": true })).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Legacy Blade contact form (FrontendController@adminContactMessage)
+// ---------------------------------------------------------------------------
+
+/// The SPA calls `/api/front/contact-message` (JSON). The legacy web route
+/// answers with a redirect back and a flash message, like PHP.
+pub async fn contact_web(
+    session: Session,
+    site: Section<Site>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let referer = request
+        .header("referer")
+        .map(|s| s.to_string())
+        .filter(|r| r.starts_with(&format!("{}/", site.base_url().trim_end_matches('/'))));
+    let response = front_api::contact_message(session, request).await?;
+    if response.status() == StatusCode::OK {
+        let target = referer.unwrap_or_else(|| format!("{}/", site.base_url()));
+        return Ok(Redirect::to(target).into_response());
+    }
+    Ok(response)
 }
 
 // ---------------------------------------------------------------------------
