@@ -6,6 +6,7 @@ pub mod checkout;
 pub mod cron;
 pub mod front_api;
 pub mod gateways;
+pub mod microsite;
 pub mod misc;
 pub mod spa;
 pub mod user_panel;

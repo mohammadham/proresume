@@ -276,3 +276,11 @@
   - `GET /admin/register-user` و `POST /admin/register-user/{id}/status` (لیست کاربران و مسدود/فعال‌سازی)
   - `GET /admin/packages`، `GET /admin/payment-log`، `GET /admin/gateways`، `GET /admin/coupons`، `GET /admin/languages` و `GET /admin/subscribers`
 - **تست واحد:** افزودن `validate_admin_login_requires_both_fields`؛ مجموع تست‌ها: **14 passed; 0 failed**.
+
+## ۲۳. میکروسایت‌های مستأجر SSR (`microsite.rs`)
+- **رندر مستقیم سمت سرور (بدون Node/React و مناسب SEO):**
+  - `GET /{username}`: پروفایل عمومی مستأجر شامل نام، موقعیت، تصویر، شبکه‌های اجتماعی، مهارت‌ها (با نوار پیشرفت)، خدمات، تجربیات کاری و نمونه‌کارها با رنگ برند کاربر (`user_basic_settings.base_color`).
+  - `GET /{username}/vcard/{id}`: کارت ویزیت دیجیتال عمومی (`user_vcards`).
+  - `GET /{username}/cv/{id}`: رزومه چاپی عمومی (`user_cvs`).
+- **محافظت از تداخل مسیرها:** مسیرهای میکروسایت بعد از همه مسیرهای ثابت در `web.rs` ثبت شدند و لیست `is_reserved_slug` از همپوشانی با مسیرهای سیستمی جلوگیری می‌کند.
+- **تست واحد:** افزودن `reserved_slugs_never_shadow_system_routes`؛ مجموع تست‌ها: **15 passed; 0 failed**.

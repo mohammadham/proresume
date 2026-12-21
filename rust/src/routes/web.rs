@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_panel, assets, auth, checkout, cron, front_api, gateways, misc, spa, user_panel};
+use crate::http::handlers::{admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -132,6 +132,11 @@ pub fn routes(route: &mut Router) {
         route.get("/pages/{slug}", front_api::dynamic_page);
         route.post("/flash-clear", front_api::flash_clear);
     });
+
+    // ---------- Tenant microsites (must stay AFTER all static routes) ----------
+    route.get("/{username}/vcard/{id}", microsite::vcard);
+    route.get("/{username}/cv/{id}", microsite::cv);
+    route.get("/{username}", microsite::profile);
 
     route.fallback(async || laravel::abort(404));
 }
