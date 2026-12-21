@@ -305,3 +305,15 @@
   - حذف مشترک خبرنامه (`POST /admin/subscribers/{id}/delete`)
 - **منوی پنل ادمین:** افزودن لینک Pages و FAQs به سایدبار `admin_panel.rs`.
 - **تست واحد:** افزودن `validate_coupon_rejects_empty_code_or_non_positive_value`؛ مجموع تست‌ها: **17 passed; 0 failed**.
+
+## ۲۶. تکمیل ماژول‌های CRUD پنل کاربر SSR (`user_crud_more.rs`)
+- **تنظیمات میکروسایت:** `GET /user/basic-settings` و `POST /user/basic-settings/update` (عنوان، تم، رنگ برند).
+- **ماژول‌های محتوایی (همگی قفل‌شده روی `user_id` نشست):**
+  - تجربیات کاری (`GET/POST /user/job-experiences`)
+  - تحصیلات (`GET/POST /user/educations`)
+  - دستاوردها (`GET/POST /user/achievements`)
+  - نظرات مشتریان (`GET/POST /user/testimonials`)
+  - وبلاگ مستأجر (`GET/POST /user/blogs`)
+  - سازنده وی‌کارت (`GET/POST /user/vcards` همراه با لینک پیش‌نمایش زنده `/{username}/vcard/{id}`)
+  - سازنده رزومه CV (`GET/POST /user/cvs` همراه با لینک پیش‌نمایش زنده `/{username}/cv/{id}`)
+- **تست واحد:** افزودن `make_slug_cleans_punctuation`؛ مجموع تست‌ها: **18 passed; 0 failed**.

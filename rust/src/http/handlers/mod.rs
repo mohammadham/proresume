@@ -11,4 +11,5 @@ pub mod microsite;
 pub mod misc;
 pub mod spa;
 pub mod user_crud;
+pub mod user_crud_more;
 pub mod user_panel;

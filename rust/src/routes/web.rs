@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_panel};
+use crate::http::handlers::{admin_crud, admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -48,6 +48,29 @@ pub fn routes(route: &mut Router) {
         route.post("/socials/{id}/delete", user_crud::socials_delete);
         route.get("/appointments", user_crud::appointments_index);
         route.post("/appointments/{id}/status", user_crud::appointments_status);
+        route.get("/basic-settings", user_crud_more::settings_index);
+        route.post("/basic-settings/update", user_crud_more::settings_update);
+        route.get("/job-experiences", user_crud_more::exp_index);
+        route.post("/job-experiences/store", user_crud_more::exp_store);
+        route.post("/job-experiences/{id}/delete", user_crud_more::exp_delete);
+        route.get("/educations", user_crud_more::edu_index);
+        route.post("/educations/store", user_crud_more::edu_store);
+        route.post("/educations/{id}/delete", user_crud_more::edu_delete);
+        route.get("/achievements", user_crud_more::ach_index);
+        route.post("/achievements/store", user_crud_more::ach_store);
+        route.post("/achievements/{id}/delete", user_crud_more::ach_delete);
+        route.get("/testimonials", user_crud_more::testi_index);
+        route.post("/testimonials/store", user_crud_more::testi_store);
+        route.post("/testimonials/{id}/delete", user_crud_more::testi_delete);
+        route.get("/blogs", user_crud_more::blogs_index);
+        route.post("/blogs/store", user_crud_more::blogs_store);
+        route.post("/blogs/{id}/delete", user_crud_more::blogs_delete);
+        route.get("/vcards", user_crud_more::vcards_index);
+        route.post("/vcards/store", user_crud_more::vcards_store);
+        route.post("/vcards/{id}/delete", user_crud_more::vcards_delete);
+        route.get("/cvs", user_crud_more::cvs_index);
+        route.post("/cvs/store", user_crud_more::cvs_store);
+        route.post("/cvs/{id}/delete", user_crud_more::cvs_delete);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
