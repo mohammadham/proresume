@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -148,6 +148,9 @@ pub fn routes(route: &mut Router) {
         route.post("/processes/{id}/delete", admin_cms::processes_delete);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
+        route.get("/gateways/plugins", gateway_plugins::admin_plugins_index);
+        route.get("/transactions", gateway_plugins::admin_transactions_index);
+        route.post("/card-to-card/{id}/decision", gateway_plugins::admin_c2c_decision);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);
         route.get("/coupons", admin_panel::coupons_list);
         route.post("/coupons/store", admin_crud::coupon_store);
@@ -194,6 +197,16 @@ pub fn routes(route: &mut Router) {
     no_csrf(route.get("/mellat/success", gateways::mellat_success));
     no_csrf(route.post("/mellat/success", gateways::mellat_success));
     route.get("/mellat/cancel/membership", gateways::mellat_cancel);
+    // ---------- Pluggable gateways: BalePay, Card-to-Card, Crypto ----------
+    route.get("/api/gateways/plugins", gateway_plugins::api_plugins_list);
+    no_csrf(route.get("/balepay/success", gateway_plugins::balepay_success));
+    no_csrf(route.post("/balepay/success", gateway_plugins::balepay_success));
+    route.get("/balepay/cancel/membership", gateway_plugins::balepay_cancel);
+    route.get("/card-to-card/pay/{tx_id}", gateway_plugins::c2c_page);
+    route.post("/card-to-card/submit", gateway_plugins::c2c_submit);
+    route.get("/card-to-card/cancel", gateway_plugins::c2c_cancel);
+    no_csrf(route.post("/nowpayments/ipn", gateway_plugins::nowpayments_ipn));
+    route.get("/nowpayments/cancel", gateway_plugins::nowpayments_cancel);
 
     route.get("/enamad/status", misc::enamad_status);
     route.get("/enamad/logo", misc::enamad_logo);

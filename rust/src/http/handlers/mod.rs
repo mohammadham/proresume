@@ -11,6 +11,7 @@ pub mod cron;
 pub mod domains;
 pub mod extras;
 pub mod front_api;
+pub mod gateway_plugins;
 pub mod gateways;
 pub mod microsite;
 pub mod misc;

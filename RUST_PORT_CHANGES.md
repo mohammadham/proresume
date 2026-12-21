@@ -372,3 +372,15 @@
 
 ## ۳۶. مدیریت مراحل کار صفحه اصلی در پنل ادمین (`admin_cms.rs`)
 - مراحل کار: `GET /admin/processes`، `POST /admin/processes/store` و `POST /admin/processes/{id}/delete`.
+
+## ۳۷. رجیستری افزونه‌ای درگاه‌ها: بله‌پی، کارت به کارت و کریپتو (`gateway_plugins.rs`)
+- **مقایسه `orginal/updater` با `updater/`:** ۵۸ فایل اضافه‌شده و ۲۳۷ فایل تغییریافته شناسایی شد (صفر فایل حذف‌شده).
+- **رجیستری افزونه‌ای درگاه‌ها (`GATEWAY_PLUGINS` / `find_plugin`):** ثبت ۹ پلاگین با متادیتای یکپارچه: ۶ درگاه ایرانی (`zarinpal`, `zibal`, `idpay`, `nextpay`, `payir`, `mellat`) + **بله‌پی (`balepay`)** + **کارت به کارت (`card_to_card`)** + **ارز دیجیتال (`nowpayments` — USDT/BTC/TRX/ETH)**.
+- **صفحات و مسیرهای جدید:**
+  - `GET /api/gateways/plugins` (فهرست JSON پلاگین‌ها)
+  - `GET /admin/gateways/plugins` (جدول افزونه‌های درگاه در پنل ادمین)
+  - `GET /admin/transactions` (مانیتورینگ یکپارچه تراکنش‌ها و Payment Digest)
+  - `GET /card-to-card/pay/{tx_id}`، `POST /card-to-card/submit`، `GET /card-to-card/cancel` و `POST /admin/card-to-card/{id}/decision`
+  - `GET|POST /balepay/success` و `GET /balepay/cancel/membership`
+  - `POST /nowpayments/ipn` و `GET /nowpayments/cancel`
+- **تست واحد:** افزودن ۲ تست جدید (`registry_contains_iranian_balepay_c2c_and_crypto`, `c2c_validators_enforce_tracking_and_last4`)؛ مجموع تست‌ها: **23 passed; 0 failed**.
