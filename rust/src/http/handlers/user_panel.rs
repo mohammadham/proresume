@@ -124,6 +124,7 @@ fn user_nav(active: &str) -> Vec<NavItem<'static>> {
         NavItem { label: "Edit Profile", href: "/user/profile", active: active == "profile" },
         NavItem { label: "Site Settings", href: "/user/basic-settings", active: active == "settings" },
         NavItem { label: "Themes (12+)", href: "/user/themes", active: active == "themes" },
+        NavItem { label: "SEO / GEO / AEO", href: "/user/seo", active: active == "seo" },
         NavItem { label: "Skills", href: "/user/skills", active: active == "skills" },
         NavItem { label: "Services", href: "/user/services", active: active == "services" },
         NavItem { label: "Portfolios", href: "/user/portfolios", active: active == "portfolios" },

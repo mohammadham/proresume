@@ -63,6 +63,14 @@ struct SocialRow {
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
+struct MicrositeSeoRow {
+    home_meta_keywords: Option<String>,
+    home_meta_description: Option<String>,
+    about_meta_description: Option<String>,
+    testimonial_meta_description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
 struct ExpRow {
     company_name: Option<String>,
     designation: Option<String>,
@@ -195,6 +203,17 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
     let socials = db::query!("SELECT icon, url FROM user_socials WHERE user_id = {uid} ORDER BY id ASC")
         .select_as::<SocialRow>()
         .await?;
+    let seo = db::query!(
+        "SELECT CAST(home_meta_keywords AS CHAR) AS home_meta_keywords, \
+                CAST(home_meta_description AS CHAR) AS home_meta_description, \
+                CAST(about_meta_description AS CHAR) AS about_meta_description, \
+                CAST(testimonial_meta_description AS CHAR) AS testimonial_meta_description \
+         FROM user_seos WHERE user_id = {uid} ORDER BY id ASC LIMIT 1"
+    )
+    .select_one_as::<MicrositeSeoRow>()
+    .await
+    .ok()
+    .flatten();
 
     let full_name = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
     let full_name = full_name.trim();
@@ -295,6 +314,37 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
 
     let theme_meta = find_theme(bs.as_ref().and_then(|b| b.theme.as_deref()));
     let theme_css = profile_theme_css(theme_meta.id, &accent);
+    let default_desc = format!("{} — Personal website, portfolio, services, CV, and digital vCard.", title);
+    let meta_desc = seo
+        .as_ref()
+        .and_then(|s| s.home_meta_description.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&default_desc);
+    let meta_kw = seo
+        .as_ref()
+        .and_then(|s| s.home_meta_keywords.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("");
+    let geo_desc = seo
+        .as_ref()
+        .and_then(|s| s.about_meta_description.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(meta_desc);
+    let faq_pairs = crate::http::handlers::user_seo::parse_faq_lines(
+        seo.as_ref()
+            .and_then(|s| s.testimonial_meta_description.as_deref())
+            .unwrap_or(""),
+    );
+    let faq_html = if faq_pairs.is_empty() {
+        String::new()
+    } else {
+        let mut h = String::from("<h2>FAQ</h2><div class=\"grid\">");
+        for (q, a) in &faq_pairs {
+            h.push_str(&format!("<div class=\"card\"><h3>{}</h3><p>{}</p></div>", esc(q), esc(a)));
+        }
+        h.push_str("</div>");
+        h
+    };
     let inner = format!(
         r#"<div class="page">
 <header class="hero">
@@ -317,8 +367,9 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
   {services_sec}
   {exp_sec}
   {pf_sec}
+  {faq_sec}
 </main>
-<footer>Powered by <a href="/">ProResume</a> · {theme_label}{badges_html}</footer>
+<footer>Powered by <a href="/">ProResume</a> · {theme_label} · <a href="/{uname}/llms.txt">llms.txt</a>{badges_html}</footer>
 </div>
 </div>"#,
         photo_html = photo_html,
@@ -334,26 +385,56 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         services_sec = if srv_html.is_empty() { String::new() } else { format!("<h2>Services</h2><div class=\"grid\">{}</div>", srv_html) },
         exp_sec = if exp_html.is_empty() { String::new() } else { format!("<h2>Experience</h2><div class=\"grid\">{}</div>", exp_html) },
         pf_sec = if pf_html.is_empty() { String::new() } else { format!("<h2>Portfolio</h2><div class=\"grid\">{}</div>", pf_html) },
+        faq_sec = faq_html,
         theme_label = esc(theme_meta.label),
         badges_html = badges_html,
     );
-    let person_ld = serde_json::json!({
-        "@context": "https://schema.org",
+    let mut graph = vec![serde_json::json!({
         "@type": "Person",
         "name": full_name,
+        "description": geo_desc,
         "url": format!("/{}", username),
+    })];
+    if !faq_pairs.is_empty() {
+        let entities: Vec<serde_json::Value> = faq_pairs
+            .iter()
+            .map(|(q, a)| {
+                serde_json::json!({
+                    "@type": "Question",
+                    "name": q,
+                    "acceptedAnswer": { "@type": "Answer", "text": a }
+                })
+            })
+            .collect();
+        graph.push(serde_json::json!({
+            "@type": "FAQPage",
+            "mainEntity": entities,
+        }));
+    }
+    let person_ld = serde_json::json!({
+        "@context": "https://schema.org",
+        "@graph": graph,
     });
+    let kw_tag = if meta_kw.is_empty() {
+        String::new()
+    } else {
+        format!("<meta name=\"keywords\" content=\"{}\">\n", esc(meta_kw))
+    };
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title>
-<meta name="description" content="{title} — Personal website, portfolio, services, CV, and digital vCard.">
-<meta property="og:type" content="profile">
+<meta name="description" content="{meta_desc}">
+{kw_tag}<meta property="og:type" content="profile">
 <meta property="og:title" content="{title}">
+<meta property="og:description" content="{meta_desc}">
 <meta name="twitter:card" content="summary">
 <link rel="canonical" href="/{uname}">
+<link rel="alternate" type="text/plain" href="/{uname}/llms.txt" title="LLM Summary">
 <script type="application/ld+json">{person_ld}</script>
 <style>{theme_css}</style></head><body>{inner}</body></html>"#,
         title = esc(title),
+        meta_desc = esc(meta_desc),
+        kw_tag = kw_tag,
         uname = esc(&username),
         person_ld = person_ld,
         theme_css = theme_css,

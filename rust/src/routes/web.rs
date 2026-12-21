@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, seo, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_themes};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, seo, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_seo, user_themes};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -88,6 +88,8 @@ pub fn routes(route: &mut Router) {
         route.get("/api-integration/cities/{province_id}", user_integrations::cities);
         route.get("/watermark-enamad", user_integrations::wm_enamad_index);
         route.post("/watermark-enamad/update", user_integrations::wm_enamad_update);
+        route.get("/seo", user_seo::index);
+        route.post("/seo/update", user_seo::update);
         route.get("/themes", user_themes::themes_index);
         route.post("/themes/update", user_themes::themes_update);
         route.post("/profile/photo", user_themes::upload_photo);
@@ -264,6 +266,7 @@ pub fn routes(route: &mut Router) {
     // ---------- Tenant microsites (must stay AFTER all static routes) ----------
     route.get("/{username}/vcard/{id}", microsite::vcard);
     route.get("/{username}/cv/{id}", microsite::cv);
+    route.get("/{username}/llms.txt", user_seo::microsite_llms_txt);
     route.get("/{username}/blogs", microsite::blogs);
     route.get("/{username}/services", extras::microsite_services);
     route.get("/{username}/portfolios", extras::microsite_portfolios);

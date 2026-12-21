@@ -49,18 +49,35 @@ async fn load_settings(session: &Session) -> laravel::Result<Settings> {
     let langs = db::query!("SELECT id, name, code, is_default, rtl FROM languages ORDER BY id")
         .select_as::<LanguageRow>()
         .await?;
-    let bs = db::query!(
-        "SELECT id, website_title, logo, footer_logo, favicon, breadcrumb, base_color, preloader_status, preloader, footer_text, top_footer_section, useful_links_title, newsletter_title, newsletter_subtitle, CAST(copyright_text AS CHAR) AS copyright_text, copyright_section, watermark_status, watermark_text, watermark_url, watermark_image, enamad_status, enamad_site_id, enamad_code, enamad_logo_type, user_registraion_status, user_registration_deactive_img, user_registration_deactive_text, is_recaptcha, google_recaptcha_site_key, is_whatsapp, whatsapp_number, whatsapp_header_title, whatsapp_popup_message, whatsapp_popup, is_tawkto, tawk_to_script, is_disqus, disqus_shortname, contact_text, intro_section, intro_main_image, intro_title, intro_subtitle, CAST(intro_text AS CHAR) AS intro_text, feature_section, feature_title, process_section, work_process_title, work_process_subtitle, templates_section, preview_templates_title, preview_templates_subtitle, featured_users_section, featured_users_title, featured_users_subtitle, pricing_section, pricing_title, pricing_subtitle, testimonial_section, testimonial_title, testimonial_subtitle, news_section, blog_title, blog_subtitle, partners_section FROM basic_settings LIMIT 1"
+    let lang_id = lang.id;
+    let bs = match db::query!(
+        "SELECT id, website_title, logo, footer_logo, favicon, breadcrumb, base_color, preloader_status, preloader, footer_text, top_footer_section, useful_links_title, newsletter_title, newsletter_subtitle, CAST(copyright_text AS CHAR) AS copyright_text, copyright_section, watermark_status, watermark_text, watermark_url, watermark_image, enamad_status, enamad_site_id, enamad_code, enamad_logo_type, user_registraion_status, user_registration_deactive_img, user_registration_deactive_text, is_recaptcha, google_recaptcha_site_key, is_whatsapp, whatsapp_number, whatsapp_header_title, whatsapp_popup_message, whatsapp_popup, is_tawkto, tawk_to_script, is_disqus, disqus_shortname, contact_text, intro_section, intro_main_image, intro_title, intro_subtitle, CAST(intro_text AS CHAR) AS intro_text, feature_section, feature_title, process_section, work_process_title, work_process_subtitle, templates_section, preview_templates_title, preview_templates_subtitle, featured_users_section, featured_users_title, featured_users_subtitle, pricing_section, pricing_title, pricing_subtitle, testimonial_section, testimonial_title, testimonial_subtitle, news_section, blog_title, blog_subtitle, partners_section FROM basic_settings WHERE language_id = {lang_id} LIMIT 1"
     )
     .select_one_as::<BasicSettingRow>()
     .await?
-    .or_abort(500)?;
-    let be = db::query!(
-        "SELECT id, language_id, cookie_alert_status, CAST(base_currency_symbol AS CHAR) AS base_currency_symbol, base_currency_symbol_position, hero_section_title, hero_section_text, hero_section_button_text, hero_section_button_url, hero_section_video_url, hero_img, CAST(contact_addresses AS CHAR) AS contact_addresses, CAST(contact_numbers AS CHAR) AS contact_numbers, CAST(contact_mails AS CHAR) AS contact_mails, CAST(package_features AS CHAR) AS package_features, CAST(to_mail AS CHAR) AS to_mail FROM basic_extendeds LIMIT 1"
+    {
+        Some(row) => row,
+        None => db::query!(
+            "SELECT id, website_title, logo, footer_logo, favicon, breadcrumb, base_color, preloader_status, preloader, footer_text, top_footer_section, useful_links_title, newsletter_title, newsletter_subtitle, CAST(copyright_text AS CHAR) AS copyright_text, copyright_section, watermark_status, watermark_text, watermark_url, watermark_image, enamad_status, enamad_site_id, enamad_code, enamad_logo_type, user_registraion_status, user_registration_deactive_img, user_registration_deactive_text, is_recaptcha, google_recaptcha_site_key, is_whatsapp, whatsapp_number, whatsapp_header_title, whatsapp_popup_message, whatsapp_popup, is_tawkto, tawk_to_script, is_disqus, disqus_shortname, contact_text, intro_section, intro_main_image, intro_title, intro_subtitle, CAST(intro_text AS CHAR) AS intro_text, feature_section, feature_title, process_section, work_process_title, work_process_subtitle, templates_section, preview_templates_title, preview_templates_subtitle, featured_users_section, featured_users_title, featured_users_subtitle, pricing_section, pricing_title, pricing_subtitle, testimonial_section, testimonial_title, testimonial_subtitle, news_section, blog_title, blog_subtitle, partners_section FROM basic_settings ORDER BY id ASC LIMIT 1"
+        )
+        .select_one_as::<BasicSettingRow>()
+        .await?
+        .or_abort(500)?,
+    };
+    let be = match db::query!(
+        "SELECT id, language_id, cookie_alert_status, CAST(base_currency_symbol AS CHAR) AS base_currency_symbol, base_currency_symbol_position, hero_section_title, hero_section_text, hero_section_button_text, hero_section_button_url, hero_section_video_url, hero_img, CAST(contact_addresses AS CHAR) AS contact_addresses, CAST(contact_numbers AS CHAR) AS contact_numbers, CAST(contact_mails AS CHAR) AS contact_mails, CAST(package_features AS CHAR) AS package_features, CAST(to_mail AS CHAR) AS to_mail FROM basic_extendeds WHERE language_id = {lang_id} LIMIT 1"
     )
     .select_one_as::<BasicExtendedRow>()
     .await?
-    .or_abort(500)?;
+    {
+        Some(row) => row,
+        None => db::query!(
+            "SELECT id, language_id, cookie_alert_status, CAST(base_currency_symbol AS CHAR) AS base_currency_symbol, base_currency_symbol_position, hero_section_title, hero_section_text, hero_section_button_text, hero_section_button_url, hero_section_video_url, hero_img, CAST(contact_addresses AS CHAR) AS contact_addresses, CAST(contact_numbers AS CHAR) AS contact_numbers, CAST(contact_mails AS CHAR) AS contact_mails, CAST(package_features AS CHAR) AS package_features, CAST(to_mail AS CHAR) AS to_mail FROM basic_extendeds ORDER BY id ASC LIMIT 1"
+        )
+        .select_one_as::<BasicExtendedRow>()
+        .await?
+        .or_abort(500)?,
+    };
     Ok(Settings {
         bs,
         be,
@@ -1491,6 +1508,13 @@ pub async fn change_language(
     session: Session,
     site: Section<Site>,
 ) -> Redirect {
-    session.put("lang", lang);
+    let exists = db::query!("SELECT code FROM languages WHERE code = {lang} LIMIT 1")
+        .scalar::<String>()
+        .await
+        .ok()
+        .flatten();
+    if let Some(code) = exists {
+        session.put("lang", code);
+    }
     Redirect::to(format!("{}/", site.base_url()))
 }

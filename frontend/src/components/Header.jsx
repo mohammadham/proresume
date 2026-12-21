@@ -1,5 +1,5 @@
-import React from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { routeUrl, isInternalLink, absoluteUrl } from '../api';
 import { useBootstrap } from '../store-hooks';
 
@@ -22,10 +22,38 @@ export function ExternalLink({ to, ...props }) {
 
 export function Header() {
   const { data, t } = useBootstrap();
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+
   const bs = data.bs || {};
-  const rtl = data.rtl === 1;
   const menus = data.menus || [];
   const user = data.user;
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   function hrefFor(link) {
     if (link.type === 'home') return HOME();
@@ -42,89 +70,85 @@ export function Header() {
     return '#';
   }
 
+  function isActive(href) {
+    if (!href || href === '#') return false;
+    const cur = location.pathname.replace(/\/+$/, '') || '/';
+    try {
+      const targetPath = new URL(href, window.location.origin).pathname.replace(/\/+$/, '') || '/';
+      return cur === targetPath;
+    } catch {
+      return false;
+    }
+  }
+
   const target = (l) => l.target || '_self';
+  const authHref = user ? (data.urls && data.urls.dashboard) || routeUrl('/user/dashboard') : routeUrl('/login');
+  const authLabel = user ? t('Dashboard') : t('Login');
+
+  function changeLang(code) {
+    if (!code || code === data.lang) return;
+    window.location.href = routeUrl('/changelanguage/LANG').replace('LANG', encodeURIComponent(code));
+  }
 
   return (
-    <header className="header-area header-area-v1">
-      <div className="header-navigation">
-        <div className="nav-container d-flex align-items-center justify-content-between">
-          <div className="brand_logo">
-            <a href={HOME()}>
-              <img src={absoluteUrl(`assets/front/img/${bs.logo}`)} className="img-fluid" alt="" />
-            </a>
-          </div>
+    <>
+      <header className={`pr-header${scrolled ? ' is-scrolled' : ''}`}>
+        <div className="pr-header-inner">
+          <a href={HOME()} className="pr-brand" aria-label={bs.website_title || 'Home'}>
+            {bs.logo ? (
+              <img src={absoluteUrl(`assets/front/img/${bs.logo}`)} alt={bs.website_title || 'Logo'} />
+            ) : (
+              <span className="pr-brand-text">{bs.website_title || 'ProResume'}</span>
+            )}
+          </a>
 
-          <div className="nav-menu">
-            <div className="navbar-close">
-              <div className="cross-wrap"><span className="top" /><span className="bottom" /></div>
-            </div>
-            <div className="mobile-logo">
-              <a href={HOME()}>
-                <img src={absoluteUrl(`assets/front/img/${bs.logo}`)} className="img-fluid" alt="" />
-              </a>
-            </div>
-            <nav className="main-menu">
-              <ul>
-                {menus.map((link, i) => (
-                  <React.Fragment key={i}>
-                    {!link.children ? (
-                      <li className="menu-item">
-                        <SmartLink to={hrefFor(link)} target={target(link)}>{link.text}</SmartLink>
-                      </li>
-                    ) : (
-                      <li className="menu-item menu-item-has-children">
-                        <SmartLink to={hrefFor(link)} target={target(link)}>{link.text}</SmartLink>
-                        <ul className="sub-menu">
-                          {(link.children || []).map((l2, j) => (
-                            <li key={j}>
-                              <SmartLink to={hrefFor(l2)} target={target(l2)}>{l2.text}</SmartLink>
-                            </li>
-                          ))}
-                        </ul>
-                      </li>
+          <nav className="pr-nav" aria-label="Primary">
+            <ul className="pr-nav-list">
+              {menus.map((link, i) => {
+                const href = hrefFor(link);
+                const hasChildren = Array.isArray(link.children) && link.children.length > 0;
+                return (
+                  <li className="pr-nav-item" key={i}>
+                    <SmartLink
+                      to={href}
+                      target={target(link)}
+                      className={`pr-nav-link${isActive(href) ? ' is-active' : ''}`}
+                    >
+                      <span>{link.text}</span>
+                      {hasChildren && (
+                        <svg className="pr-nav-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8">
+                          <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
+                    </SmartLink>
+                    {hasChildren && (
+                      <ul className="pr-submenu">
+                        {link.children.map((l2, j) => (
+                          <li key={j}>
+                            <SmartLink to={hrefFor(l2)} target={target(l2)}>
+                              {l2.text}
+                            </SmartLink>
+                          </li>
+                        ))}
+                      </ul>
                     )}
-                  </React.Fragment>
-                ))}
-                {!user && (
-                  <li className="menu-item d-xl-none d-block">
-                    <SmartLink to={routeUrl('/login')}>{t('Login')}</SmartLink>
                   </li>
-                )}
-                {user && (
-                  <li className="menu-item d-xl-none d-block">
-                    <SmartLink to={data.urls.dashboard}>{t('Dashboard')}</SmartLink>
-                  </li>
-                )}
-              </ul>
-            </nav>
-          </div>
+                );
+              })}
+            </ul>
+          </nav>
 
-          <div className="nav-push-item-container">
-            <div className="nav-push-item d-none d-xl-block">
-              {!user ? (
-                <div className="navbar-btn">
-                  <SmartLink to={routeUrl('/login')} className="main-btn">
-                    <i className="fal fa-sign-in-alt" />{t('Login')}
-                  </SmartLink>
-                </div>
-              ) : (
-                <div className="navbar-btn">
-                  <SmartLink to={data.urls.dashboard} className="main-btn">
-                    <i className="far fa-user" />{t('Dashboard')}
-                  </SmartLink>
-                </div>
-              )}
-            </div>
-
-            <div className="nav-push-item language">
-              <div className="navbar-btn">
+          <div className="pr-header-actions">
+            {(data.langs || []).length > 0 && (
+              <label className="pr-lang-wrap" aria-label={t('Language')}>
+                <svg className="pr-lang-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+                </svg>
                 <select
+                  className="pr-lang-select"
                   value={data.lang || ''}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      window.location.href = routeUrl('/changelanguage/LANG').replace('LANG', e.target.value);
-                    }
-                  }}
+                  onChange={(e) => changeLang(e.target.value)}
                 >
                   {(data.langs || []).map((lang) => (
                     <option key={lang.code} value={lang.code}>
@@ -132,15 +156,88 @@ export function Header() {
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
+                <svg className="pr-lang-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </label>
+            )}
 
-            <div className="navbar-toggler">
-              <span /><span /><span />
-            </div>
+            <SmartLink to={authHref} className="pr-btn pr-btn-primary pr-header-cta-desktop">
+              {authLabel}
+            </SmartLink>
+
+            <button
+              type="button"
+              className="pr-burger"
+              aria-label="Toggle menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
+              </svg>
+            </button>
           </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <div
+        className={`pr-drawer-backdrop${menuOpen ? ' is-open' : ''}`}
+        onClick={() => setMenuOpen(false)}
+        aria-hidden={!menuOpen}
+      />
+      <aside className={`pr-drawer${menuOpen ? ' is-open' : ''}`} aria-label="Mobile menu" aria-hidden={!menuOpen}>
+        <div className="pr-drawer-head">
+          <a href={HOME()} className="pr-brand" onClick={() => setMenuOpen(false)}>
+            {bs.logo ? (
+              <img src={absoluteUrl(`assets/front/img/${bs.logo}`)} alt={bs.website_title || 'Logo'} />
+            ) : (
+              <span className="pr-brand-text">{bs.website_title || 'ProResume'}</span>
+            )}
+          </a>
+          <button type="button" className="pr-drawer-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M6 6l12 12M18 6L6 18" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <ul className="pr-drawer-nav">
+          {menus.map((link, i) => {
+            const href = hrefFor(link);
+            const hasChildren = Array.isArray(link.children) && link.children.length > 0;
+            return (
+              <li key={i}>
+                <SmartLink
+                  to={href}
+                  target={target(link)}
+                  className={isActive(href) ? 'is-active' : ''}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  {link.text}
+                </SmartLink>
+                {hasChildren && (
+                  <ul className="pr-drawer-sub">
+                    {link.children.map((l2, j) => (
+                      <li key={j}>
+                        <SmartLink to={hrefFor(l2)} target={target(l2)} onClick={() => setMenuOpen(false)}>
+                          {l2.text}
+                        </SmartLink>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="pr-drawer-foot">
+          <SmartLink to={authHref} className="pr-btn pr-btn-primary" onClick={() => setMenuOpen(false)}>
+            {authLabel}
+          </SmartLink>
+        </div>
+      </aside>
+    </>
   );
 }

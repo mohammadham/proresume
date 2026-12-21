@@ -25,14 +25,16 @@ struct SpaSettingRow {
 }
 
 #[derive(Debug, Serialize, db::FromRow)]
-struct RtlRow {
+struct LangRow {
+    id: i64,
+    code: String,
     rtl: i64,
 }
 
-async fn current_rtl(session: &Session) -> i64 {
+async fn current_lang(session: &Session) -> LangRow {
     let lang = if let Some(code) = session.get::<String>("lang") {
-        db::query!("SELECT rtl FROM languages WHERE code = {code} LIMIT 1")
-            .select_one_as::<RtlRow>()
+        db::query!("SELECT id, code, rtl FROM languages WHERE code = {code} LIMIT 1")
+            .select_one_as::<LangRow>()
             .await
             .ok()
             .flatten()
@@ -40,14 +42,17 @@ async fn current_rtl(session: &Session) -> i64 {
         None
     };
     match lang {
-        Some(r) => r.rtl,
-        None => db::query!("SELECT rtl FROM languages WHERE is_default = 1 LIMIT 1")
-            .select_one_as::<RtlRow>()
+        Some(r) => r,
+        None => db::query!("SELECT id, code, rtl FROM languages WHERE is_default = 1 LIMIT 1")
+            .select_one_as::<LangRow>()
             .await
             .ok()
             .flatten()
-            .map(|r| r.rtl)
-            .unwrap_or(0),
+            .unwrap_or(LangRow {
+                id: 0,
+                code: "en".to_string(),
+                rtl: 0,
+            }),
     }
 }
 
@@ -66,12 +71,23 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
         }
     };
     let base = site.base_url();
-    let rtl = current_rtl(&session).await;
-    let bs = db::query!(
-        "SELECT website_title, favicon, base_color FROM basic_settings LIMIT 1"
+    let lang = current_lang(&session).await;
+    let rtl = lang.rtl;
+    let lang_id = lang.id;
+    let lang_code = escape_attr(&lang.code);
+    let bs = match db::query!(
+        "SELECT website_title, favicon, base_color FROM basic_settings WHERE language_id = {lang_id} LIMIT 1"
     )
     .select_one_as::<SpaSettingRow>()
-    .await?;
+    .await?
+    {
+        Some(row) => Some(row),
+        None => db::query!(
+            "SELECT website_title, favicon, base_color FROM basic_settings ORDER BY id ASC LIMIT 1"
+        )
+        .select_one_as::<SpaSettingRow>()
+        .await?,
+    };
 
     let base_attr = escape_attr(&base);
     let site_title = bs
@@ -92,7 +108,7 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
                 "@type": "WebSite",
                 "name": site_title,
                 "url": format!("{}/", base),
-                "inLanguage": if rtl == 1 { "fa" } else { "en" },
+                "inLanguage": lang.code,
             }
         ]
     });
@@ -142,6 +158,11 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
             base_attr
         ));
     }
+    head.push_str(
+        "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\
+         <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\
+         <link href=\"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\">",
+    );
 
     let mut scripts = String::new();
     for js in [
@@ -167,6 +188,11 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
         ));
     }
 
+    let dir = if rtl == 1 { "rtl" } else { "ltr" };
+    html = html.replace(
+        "<html lang=\"en\">",
+        &format!("<html lang=\"{}\" dir=\"{}\">", lang_code, dir),
+    );
     html = html.replace("</head>", &format!("{}</head>", head));
     html = html.replace("</body>", &format!("{}</body>", scripts));
     html = html.replace("/REACTBASE/", &format!("{}/react/", base_attr));

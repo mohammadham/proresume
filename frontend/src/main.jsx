@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import './modern.css';
 import { api, csrfHeader } from './api';
 import { setBootstrap } from './store';
 import { BootstrapProvider } from './store-hooks';
@@ -59,6 +60,10 @@ fetch(api('/api/front/bootstrap'), { credentials: 'same-origin' })
   .then((r) => r.json())
   .then((d) => {
     setBootstrap(d, siteBase);
+    if (d) {
+      document.documentElement.lang = d.lang || 'en';
+      document.documentElement.dir = d.rtl === 1 ? 'rtl' : 'ltr';
+    }
     ReactDOM.createRoot(document.getElementById('root')).render(
       <BootstrapProvider value={d}>
         <BrowserRouter basename={pathPrefix(siteBase)}>

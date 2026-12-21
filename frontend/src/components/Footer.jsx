@@ -8,12 +8,20 @@ export function Footer() {
   const bs = data.bs || {};
   const [email, setEmail] = useState('');
   const [err, setErr] = useState('');
+  const [sending, setSending] = useState(false);
 
   function subscribe(e) {
     e.preventDefault();
+    if (sending) return;
+    setSending(true);
     const fd = new FormData();
     fd.append('email', email);
-    fetch(api('/api/front/subscribe'), { method: 'POST', body: fd, credentials: 'same-origin', headers: csrfHeader() })
+    fetch(api('/api/front/subscribe'), {
+      method: 'POST',
+      body: fd,
+      credentials: 'same-origin',
+      headers: csrfHeader(),
+    })
       .then((r) => r.json())
       .then((d) => {
         if (d.errors) {
@@ -23,101 +31,117 @@ export function Footer() {
           setEmail('');
           setErr('');
         }
-      });
+      })
+      .catch(() => setErr(t('Something went wrong.')))
+      .finally(() => setSending(false));
   }
 
   return (
-    <footer className="saas-footer">
+    <footer className="pr-footer">
       {bs.footer_top === 1 && (
-        <div className="footer-widget pt-145 pb-60">
-          <div className="container">
-            <div className="row">
-              <div className="col-lg-4 col-md-6 col-sm-12">
-                <div className="widget about-widget">
-                  <a href={routeUrl('/')} className="d-inline-block">
-                    <img src={absoluteUrl(`assets/front/img/${bs.footer_logo}`)} className="img-fluid" alt="" />
-                  </a>
-                  <p>{bs.footer_text}</p>
-                </div>
-              </div>
-              <div className="col-lg-4 col-md-6 col-sm-12">
-                <div className="widget useful-link-widget">
-                  <h4 className="widget-title">{bs.useful_links_title}</h4>
-                  <ul className="widget-link">
-                    {(data.ulinks || []).map((ulink, i) => (
-                      <li key={i}><a href={ulink.url}>{ulink.name}</a></li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-              <div className="col-lg-4 col-md-6 col-sm-12">
-                <div className="widget newsletter-widget">
-                  <h4 className="widget-title">{bs.newsletter_title}</h4>
-                  <p>{bs.newsletter_subtitle}</p>
-                  <form className="subscribeForm" onSubmit={subscribe}>
-                    <div className="form_gorup">
-                      <input
-                        type="email"
-                        className="form_control"
-                        placeholder={t('Enter Your Email')}
-                        name="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                      />
-                      <button className="newsletter-btn" type="submit">
-                        <i className="fas fa-angle-right" />
-                      </button>
-                    </div>
-                    <p className="text-danger mb-0 err-email" style={{ display: err ? 'block' : 'none' }}>{err}</p>
-                  </form>
-                  <ul className="social-link">
+        <div className="pr-footer-top">
+          <div className="pr-container">
+            <div className="pr-footer-grid">
+              <div>
+                <a href={routeUrl('/')} className="pr-footer-logo">
+                  {bs.footer_logo ? (
+                    <img src={absoluteUrl(`assets/front/img/${bs.footer_logo}`)} alt={bs.website_title || 'Logo'} />
+                  ) : (
+                    <span className="pr-brand-text" style={{ color: '#fff' }}>{bs.website_title || 'ProResume'}</span>
+                  )}
+                </a>
+                {bs.footer_text && <p className="pr-footer-desc">{bs.footer_text}</p>}
+                {(data.socials || []).length > 0 && (
+                  <ul className="pr-footer-socials">
                     {(data.socials || []).map((social, i) => (
                       <li key={i}>
-                        <a href={social.url} className="facebook"><i className={social.icon} /></a>
+                        <a href={social.url} target="_blank" rel="noopener noreferrer" aria-label={social.icon || 'social'}>
+                          <i className={social.icon} />
+                        </a>
                       </li>
                     ))}
                   </ul>
-                </div>
+                )}
+              </div>
+
+              <div>
+                <h4 className="pr-footer-title">{bs.useful_links_title || t('Useful Links')}</h4>
+                <ul className="pr-footer-links">
+                  {(data.ulinks || []).map((ulink, i) => (
+                    <li key={i}>
+                      <a href={ulink.url}>{ulink.name}</a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h4 className="pr-footer-title">{bs.newsletter_title || t('Newsletter')}</h4>
+                {bs.newsletter_subtitle && <p className="pr-footer-desc">{bs.newsletter_subtitle}</p>}
+                <form className="pr-newsletter-form" onSubmit={subscribe}>
+                  <input
+                    type="email"
+                    placeholder={t('Enter Your Email')}
+                    aria-label={t('Enter Your Email')}
+                    name="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                  <button className="pr-newsletter-btn" type="submit" disabled={sending} aria-label={t('Subscribe')}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                      <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+                </form>
+                {err && <p style={{ color: '#fca5a5', fontSize: '0.82rem', margin: '8px 0 0' }}>{err}</p>}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {bs.copyright_section === 1 && (
-        <div className="copyright-area">
-          <div className="container">
-            <div className="col-lg-12">
-              <div className="copyright-text text-center">
-                <p className="copyright summernote-content" dangerouslySetInnerHTML={{ __html: bs.copyright_text || '' }} />
-              </div>
-            </div>
+      <div className="pr-footer-bottom">
+        <div className="pr-container">
+          <div className="pr-footer-bottom-inner">
+            {bs.copyright_section === 1 && (
+              <div className="summernote-content" dangerouslySetInnerHTML={{ __html: bs.copyright_text || '' }} />
+            )}
+            {bs.enamad && bs.enamad.status === 1 && bs.enamad.site_id && <EnamadSeal enamad={bs.enamad} />}
           </div>
         </div>
-      )}
+      </div>
 
       {bs.watermark && bs.watermark.status === 1 && <WatermarkBadge wm={bs.watermark} />}
-      {bs.enamad && bs.enamad.status === 1 && bs.enamad.site_id && <EnamadSeal enamad={bs.enamad} />}
     </footer>
   );
 }
 
 function WatermarkBadge({ wm }) {
   const href = wm.url && /^https?:\/\//i.test(wm.url) ? wm.url : '#';
-  const imgSrc = absoluteUrl(`assets/front/img/${wm.image}`);
+  const imgSrc = wm.image ? absoluteUrl(`assets/front/img/${wm.image}`) : null;
   return (
-    <div className="watermark-badge-container" style={{ position: 'fixed', bottom: 20, right: 20, zIndex: 1000, opacity: 0.7, transition: 'opacity 0.3s' }}>
-      {wm.image ? (
+    <div style={{ position: 'fixed', bottom: 20, insetInlineEnd: 20, zIndex: 990, opacity: 0.85 }}>
+      {imgSrc ? (
         <a href={href} target="_blank" rel="noopener noreferrer">
-          <img src={imgSrc} alt={wm.text || 'Watermark'} style={{ maxWidth: 120, height: 'auto', borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }} />
+          <img src={imgSrc} alt={wm.text || 'Watermark'} style={{ maxWidth: 110, height: 'auto', borderRadius: 10, boxShadow: '0 6px 18px rgba(15,23,42,0.18)' }} />
         </a>
       ) : wm.text ? (
         <a
           href={href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-badge"
-          style={{ display: 'inline-block', padding: '8px 16px', background: 'var(--base-color, #007bff)', color: 'white', borderRadius: 50, fontSize: 13, fontWeight: 600, textDecoration: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.15)', whiteSpace: 'nowrap' }}
+          style={{
+            display: 'inline-block',
+            padding: '7px 14px',
+            background: '#0f766e',
+            color: '#fff',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 600,
+            textDecoration: 'none',
+            boxShadow: '0 6px 18px rgba(15,23,42,0.18)',
+          }}
         >
           {wm.text}
         </a>
@@ -127,13 +151,24 @@ function WatermarkBadge({ wm }) {
 }
 
 function EnamadSeal({ enamad }) {
+  const [hidden, setHidden] = useState(false);
+  if (hidden) return null;
   const q = `id=${encodeURIComponent(enamad.site_id)}${enamad.code ? `&Code=${encodeURIComponent(enamad.code)}` : ''}&type=${encodeURIComponent(enamad.logo_type || 'auto')}`;
   return (
-    <div className="enamad-footer-seal" style={{ textAlign: 'center', margin: '18px auto 0' }}>
-      <a href={`https://trustseal.enamad.ir/verify?${q}`} target="_blank" rel="noopener noreferrer" title="نماد اعتماد الکترونیک" style={{ display: 'inline-block', lineHeight: 0 }}>
-        <img src={`https://trustseal.enamad.ir/logo.aspx?${q}`} width={125} height={36} alt="نماد اعتماد الکترونیک" loading="lazy" style={{ borderRadius: 8, boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }} />
-      </a>
-      <div className="enamad-footer-seal-title" style={{ marginTop: 6, fontSize: 12, opacity: 0.75 }}>نماد اعتماد الکترونیک</div>
-    </div>
+    <a
+      className="pr-enamad-box"
+      href={`https://trustseal.enamad.ir/verify?${q}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="نماد اعتماد الکترونیک"
+    >
+      <img
+        src={`https://trustseal.enamad.ir/logo.aspx?${q}`}
+        alt="نماد اعتماد الکترونیک"
+        loading="lazy"
+        onError={() => setHidden(true)}
+      />
+      <span>نماد اعتماد الکترونیک</span>
+    </a>
   );
 }

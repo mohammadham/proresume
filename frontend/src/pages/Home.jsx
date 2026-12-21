@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { api, routeUrl, absoluteUrl } from '../api';
-import { themeEnhance } from '../theme';
-import { rgba } from '../utils';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
 import { SmartLink } from '../components/Header';
@@ -9,129 +7,132 @@ import { SmartLink } from '../components/Header';
 export function Home() {
   const { data, t } = useBootstrap();
   const [page, setPage] = useState(null);
-  const bs = data.bs || {};
 
   useEffect(() => {
     fetch(api('/api/front/home'), { credentials: 'same-origin' })
       .then((r) => r.json())
-      .then((d) => { setPage(d); setTimeout(themeEnhance, 0); });
+      .then((d) => setPage(d));
   }, []);
 
-  if (!page) return <Layout showBreadcrumb={false}><div style={{ minHeight: '60vh' }} /></Layout>;
+  if (!page) {
+    return (
+      <Layout showBreadcrumb={false}>
+        <section className="pr-hero">
+          <div className="pr-container">
+            <div style={{ minHeight: '52vh', display: 'flex', alignItems: 'center', color: '#64748b' }}>
+              {t('Loading...')}
+            </div>
+          </div>
+        </section>
+      </Layout>
+    );
+  }
 
   const be = page.be || {};
   const pbs = page.bs || {};
+  const heroBtnUrl =
+    be.hero_section_button_url && !/example\.com/i.test(be.hero_section_button_url)
+      ? be.hero_section_button_url
+      : routeUrl('/pricing');
 
   return (
     <Layout showBreadcrumb={false}>
-      {/*====== Start Saas-banner section ======*/}
-      <section className="saas-banner">
-        <div className="shape">
-          <img data-src={absoluteUrl('assets/front/img/shape-1.png')} className="img-fluid img-1 lazy" alt="" />
-          <img data-src={absoluteUrl('assets/front/img/shape-2.png')} className="img-fluid img-2 lazy" alt="" />
-        </div>
-        <div className="container">
-          <div className="row align-items-center">
-            <div className="col-lg-6">
-              <div className="hero-content">
-                <span className="span">{be.hero_section_title}</span>
-                <h1>{be.hero_section_text}</h1>
-                <ul>
-                  {be.hero_section_button_url && (
-                    <li>
-                      <a href={be.hero_section_button_url} className="main-btn">
-                        {be.hero_section_button_text}
-                        <i className="fal fa-long-arrow-alt-right" />
-                      </a>
-                    </li>
-                  )}
-                  {be.hero_section_video_url && (
-                    <li>
-                      <a href={be.hero_section_video_url} className="video-popup"><i className="fas fa-play" /></a>
-                    </li>
-                  )}
-                </ul>
+      {/* Hero */}
+      <section className="pr-hero">
+        <div className="pr-container">
+          <div className="pr-hero-grid">
+            <div>
+              {be.hero_section_title && <span className="pr-eyebrow">{be.hero_section_title}</span>}
+              <h1 className="pr-hero-title">{be.hero_section_text || data.bs?.website_title}</h1>
+              <p className="pr-hero-lead">
+                {data.bs?.footer_text || ''}
+              </p>
+              <div className="pr-hero-actions">
+                <SmartLink to={heroBtnUrl} className="pr-btn pr-btn-primary pr-btn-lg">
+                  {be.hero_section_button_text || t('Explore Plans')}
+                </SmartLink>
+                <SmartLink to={routeUrl('/website-templates')} className="pr-btn pr-btn-secondary pr-btn-lg">
+                  {t('Templates')}
+                </SmartLink>
+                {be.hero_section_video_url && !/example\.com/i.test(be.hero_section_video_url) && (
+                  <a href={be.hero_section_video_url} target="_blank" rel="noopener noreferrer" className="pr-btn pr-btn-secondary pr-btn-lg">
+                    <i className="fas fa-play" style={{ fontSize: 12 }} />
+                    {t('Watch Demo')}
+                  </a>
+                )}
               </div>
             </div>
-            <div className="col-lg-6">
-              <div className="hero-img">
-                <img data-src={absoluteUrl(`assets/front/img/${be.hero_img}`)} className="img-fluid lazy" alt="" />
-              </div>
+
+            <div className="pr-hero-visual">
+              {be.hero_img && (
+                <div className="pr-hero-frame">
+                  <img src={absoluteUrl(`assets/front/img/${be.hero_img}`)} alt={be.hero_section_title || 'Hero'} />
+                </div>
+              )}
             </div>
           </div>
         </div>
       </section>
-      {/*====== End Saas-banner section ======*/}
 
+      {/* Intro / About */}
       {pbs.intro_section === 1 && (
-        <section className="saas-analysis pt-120 pb-80">
-          <div className="container">
-            <div className="row align-items-center">
-              <div className="col-lg-7">
-                <div className="choose-img mb-40">
-                  <img data-src={absoluteUrl(`assets/front/img/${pbs.intro_main_image}`)} className="img-fluid lazy" alt="" />
-                </div>
+        <section className="pr-section pr-section-alt">
+          <div className="pr-container">
+            <div className="pr-split">
+              <div className="pr-split-media">
+                {pbs.intro_main_image && (
+                  <img src={absoluteUrl(`assets/front/img/${pbs.intro_main_image}`)} alt={pbs.intro_title || ''} loading="lazy" />
+                )}
               </div>
-              <div className="col-lg-5">
-                <div className="choose-content-box mb-40">
-                  <div className="section-title-one section-title-two mb-20">
-                    <span className="span">{pbs.intro_title}</span>
-                    <h2>{pbs.intro_subtitle}</h2>
-                  </div>
-                  <p dangerouslySetInnerHTML={{ __html: pbs.intro_text || '' }} />
-                </div>
+              <div className="pr-split-body">
+                {pbs.intro_title && <span className="pr-eyebrow">{pbs.intro_title}</span>}
+                {pbs.intro_subtitle && <h2>{pbs.intro_subtitle}</h2>}
+                <div className="pr-prose" dangerouslySetInnerHTML={{ __html: pbs.intro_text || '' }} />
               </div>
             </div>
           </div>
         </section>
       )}
 
-      {pbs.feature_section === 1 && (
-        <section className="saas-features pb-80">
-          <div className="container">
-            <div className="row">
-              <div className="col-lg-6">
-                <div className="section-title-one section-title-two">
-                  {pbs.feature_title && <span className="span">{pbs.feature_title}</span>}
-                </div>
-              </div>
+      {/* Features Bento */}
+      {pbs.feature_section === 1 && (page.features || []).length > 0 && (
+        <section className="pr-section">
+          <div className="pr-container">
+            <div className="pr-section-head">
+              {pbs.feature_title && <span className="pr-eyebrow">{pbs.feature_title}</span>}
+              <h2>{pbs.feature_title || t('Features')}</h2>
             </div>
-            <div className="row">
+            <div className="pr-bento">
               {(page.features || []).map((feature) => (
-                <div className="col-lg-4 col-md-6 col-sm-12" key={feature.id}>
-                  <div className="features-item mb-40">
+                <article className="pr-bento-card" key={feature.id}>
+                  <div className="pr-feature-icon">
                     <i className={feature.icon} />
-                    <h4>{feature.title}</h4>
-                    <p>{feature.text}</p>
                   </div>
-                </div>
+                  <h3>{feature.title}</h3>
+                  <p>{feature.text}</p>
+                </article>
               ))}
             </div>
           </div>
         </section>
       )}
 
-      {pbs.process_section === 1 && (
-        <section className="saas-project">
-          <div className="container">
-            <div className="row justify-content-center">
-              <div className="col-lg-6">
-                <div className="section-title-one text-center mb-55">
-                  {pbs.work_process_title && <span className="span">{pbs.work_process_title}</span>}
-                  {pbs.work_process_subtitle && <h2>{pbs.work_process_subtitle}</h2>}
-                </div>
-              </div>
+      {/* Work Process */}
+      {pbs.process_section === 1 && (page.processes || []).length > 0 && (
+        <section className="pr-section pr-section-alt">
+          <div className="pr-container">
+            <div className="pr-section-head is-center">
+              {pbs.work_process_title && <span className="pr-eyebrow">{pbs.work_process_title}</span>}
+              {pbs.work_process_subtitle && <h2>{pbs.work_process_subtitle}</h2>}
             </div>
-            <div className="work-slide">
+            <div className="pr-grid-4">
               {(page.processes || []).map((process, key) => (
-                <div className="work-item" key={process.id}>
-                  <div className="work-img">
-                    <img data-src={absoluteUrl(`assets/front/img/process/${process.image}`)} className="img-fluid lazy" alt="" />
-                    <a href="#" className="count">{key < 9 ? `0${key + 1}` : `${key + 1}`}</a>
+                <div className="pr-step-card" key={process.id}>
+                  <div className="pr-step-img">
+                    <img src={absoluteUrl(`assets/front/img/process/${process.image}`)} alt={process.title} loading="lazy" />
+                    <span className="pr-step-num">{key < 9 ? `0${key + 1}` : key + 1}</span>
                   </div>
-                  <div className="work-info">
-                    <h5>{process.title}</h5>
-                  </div>
+                  <h4>{process.title}</h4>
                 </div>
               ))}
             </div>
@@ -139,47 +140,40 @@ export function Home() {
         </section>
       )}
 
-      {pbs.templates_section === 1 && (
-        <section className="saas-features pt-120">
-          <div className="container">
-            <div className="row justify-content-center text-center">
-              <div className="col-lg-6">
-                <div className="section-title-one mb-55">
-                  <span className="span">{pbs.preview_templates_title}</span>
-                  <h2>{pbs.preview_templates_subtitle}</h2>
-                </div>
-              </div>
+      {/* Templates */}
+      {pbs.templates_section === 1 && (page.templates || []).length > 0 && (
+        <section className="pr-section">
+          <div className="pr-container">
+            <div className="pr-section-head is-center">
+              {pbs.preview_templates_title && <span className="pr-eyebrow">{pbs.preview_templates_title}</span>}
+              {pbs.preview_templates_subtitle && <h2>{pbs.preview_templates_subtitle}</h2>}
             </div>
-            <div className="row">
+            <div className="pr-grid-3">
               {(page.templates || []).map((template) => (
-                <div className="col-lg-4 col-md-6 col-sm-12" key={template.id}>
-                  <div className="features-item mb-40 position-relative overflow-hidden template-card">
-                    <a href={template.url} target="_blank" rel="noopener noreferrer">
-                      <img src={absoluteUrl(`assets/front/img/template-previews/${template.template_img}`)} alt={template.name} className="w-100 lazy" />
-                      <div className="template-overlay d-flex align-items-center justify-content-center">
-                        <h5 className="text-white m-0">{template.template_name}</h5>
-                      </div>
-                    </a>
+                <a className="pr-template-card" href={template.url} target="_blank" rel="noopener noreferrer" key={template.id}>
+                  <div className="pr-template-media">
+                    <img src={absoluteUrl(`assets/front/img/template-previews/${template.template_img}`)} alt={template.template_name || template.name} loading="lazy" />
                   </div>
-                </div>
+                  <div className="pr-template-meta">
+                    <h4>{template.template_name || template.name}</h4>
+                    <span>{t('Preview')}</span>
+                  </div>
+                </a>
               ))}
             </div>
           </div>
         </section>
       )}
 
-      {pbs.featured_users_section === 1 && (
-        <section className="saas-featured-users pt-120 pb-120">
-          <div className="container">
-            <div className="row">
-              <div className="col-lg-6">
-                <div className="section-title-one section-title-two mb-50">
-                  {pbs.featured_users_title && <span className="span">{pbs.featured_users_title}</span>}
-                  {pbs.featured_users_subtitle && <h2>{pbs.featured_users_subtitle}</h2>}
-                </div>
-              </div>
+      {/* Featured Users */}
+      {pbs.featured_users_section === 1 && (page.featured_users || []).length > 0 && (
+        <section className="pr-section pr-section-alt">
+          <div className="pr-container">
+            <div className="pr-section-head">
+              {pbs.featured_users_title && <span className="pr-eyebrow">{pbs.featured_users_title}</span>}
+              {pbs.featured_users_subtitle && <h2>{pbs.featured_users_subtitle}</h2>}
             </div>
-            <div className="user-slide">
+            <div className="pr-grid-4">
               {(page.featured_users || []).map((u) => (
                 <UserCard key={u.id} u={u} t={t} />
               ))}
@@ -188,47 +182,41 @@ export function Home() {
         </section>
       )}
 
-      {pbs.pricing_section === 1 && (
-        <section className="saas-pricing pt-110 pb-120">
-          <div className="container">
-            <div className="row justify-content-center">
-              <div className="col-lg-6">
-                <div className="section-title-one text-center mb-50">
-                  {pbs.pricing_title && <span className="span">{pbs.pricing_title}</span>}
-                  {pbs.pricing_subtitle && <h2>{pbs.pricing_subtitle}</h2>}
-                </div>
-              </div>
+      {/* Pricing */}
+      {pbs.pricing_section === 1 && (page.packages || []).length > 0 && (
+        <section className="pr-section">
+          <div className="pr-container">
+            <div className="pr-section-head is-center">
+              {pbs.pricing_title && <span className="pr-eyebrow">{pbs.pricing_title}</span>}
+              {pbs.pricing_subtitle && <h2>{pbs.pricing_subtitle}</h2>}
             </div>
             <PricingTabs terms={page.terms} packages={page.packages} t={t} be={be} />
           </div>
         </section>
       )}
 
-      {pbs.testimonial_section === 1 && (
-        <section className="saas-testimonial pb-120">
-          <div className="container">
-            <div className="row">
-              <div className="col-lg-6">
-                <div className="section-title-one section-title-two mb-50">
-                  {pbs.testimonial_title && <span className="span">{pbs.testimonial_title}</span>}
-                  {pbs.testimonial_subtitle && <h2>{pbs.testimonial_subtitle}</h2>}
-                </div>
-              </div>
+      {/* Testimonials */}
+      {pbs.testimonial_section === 1 && (page.testimonials || []).length > 0 && (
+        <section className="pr-section pr-section-alt">
+          <div className="pr-container">
+            <div className="pr-section-head">
+              {pbs.testimonial_title && <span className="pr-eyebrow">{pbs.testimonial_title}</span>}
+              {pbs.testimonial_subtitle && <h2>{pbs.testimonial_subtitle}</h2>}
             </div>
-            <div className="testimonial-slide">
+            <div className="pr-grid-3">
               {(page.testimonials || []).map((testimonial) => (
-                <div className="testimonial-item" key={testimonial.id}>
-                  <div className="thumb">
+                <div className="pr-quote-card" key={testimonial.id}>
+                  <p>{testimonial.comment}</p>
+                  <div className="pr-quote-author">
                     <img
-                      className="lazy"
-                      data-src={testimonial.image ? absoluteUrl(`assets/front/img/testimonials/${testimonial.image}`) : absoluteUrl('assets/front/img/thumb-1.jpg')}
-                      alt=""
+                      src={testimonial.image ? absoluteUrl(`assets/front/img/testimonials/${testimonial.image}`) : absoluteUrl('assets/front/img/thumb-1.jpg')}
+                      alt={testimonial.name}
+                      loading="lazy"
                     />
-                  </div>
-                  <div className="content">
-                    <p>{testimonial.comment}</p>
-                    <h5>{testimonial.name}</h5>
-                    <small>{testimonial.rank}</small>
+                    <div>
+                      <h5>{testimonial.name}</h5>
+                      <small>{testimonial.rank}</small>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -237,43 +225,37 @@ export function Home() {
         </section>
       )}
 
-      {pbs.news_section === 1 && (
-        <section className="saas-blog pb-80">
-          <div className="container">
-            <div className="row justify-content-center">
-              <div className="col-lg-6">
-                <div className="section-title-one text-center mb-50">
-                  {pbs.blog_title && <span className="span">{pbs.blog_title}</span>}
-                  {pbs.blog_subtitle && <h2>{pbs.blog_subtitle}</h2>}
-                </div>
-              </div>
+      {/* Blogs */}
+      {pbs.news_section === 1 && (page.blogs || []).length > 0 && (
+        <section className="pr-section">
+          <div className="pr-container">
+            <div className="pr-section-head is-center">
+              {pbs.blog_title && <span className="pr-eyebrow">{pbs.blog_title}</span>}
+              {pbs.blog_subtitle && <h2>{pbs.blog_subtitle}</h2>}
             </div>
-            <div className="row">
+            <div className="pr-grid-2">
               {(page.blogs || []).map((blog) => (
-                <div className="col-lg-6" key={blog.id}>
-                  <div className="blog-item mb-40">
-                    <BlogEntryMeta blog={blog} t={t} />
-                    <a className="post-img d-block" href={blog.url}>
-                      <img data-src={absoluteUrl(`assets/front/img/blogs/${blog.main_image}`)} className="img-fluid lazy" alt="" />
-                    </a>
-                  </div>
-                </div>
+                <article className="pr-blog-card" key={blog.id}>
+                  <a className="pr-blog-img" href={blog.url}>
+                    <img src={absoluteUrl(`assets/front/img/blogs/${blog.main_image}`)} alt={blog.title} loading="lazy" />
+                  </a>
+                  <BlogEntryMeta blog={blog} t={t} />
+                </article>
               ))}
             </div>
           </div>
         </section>
       )}
 
-      {pbs.partners_section === 1 && (
-        <section className="saas-sponsor">
-          <div className="container">
-            <div className="row sponsor-slide">
+      {/* Partners */}
+      {pbs.partners_section === 1 && (page.partners || []).length > 0 && (
+        <section className="pr-section pr-section-alt" style={{ paddingBlock: 52 }}>
+          <div className="pr-container">
+            <div className="pr-partners">
               {(page.partners || []).map((partner) => (
-                <div className="col-lg-3 sponsor-item" key={partner.id}>
-                  <a href={partner.url} target="_blank" rel="noopener noreferrer">
-                    <img data-src={absoluteUrl(`assets/front/img/partners/${partner.image}`)} className="img-fluid lazy" alt="" />
-                  </a>
-                </div>
+                <a href={partner.url} target="_blank" rel="noopener noreferrer" key={partner.id}>
+                  <img src={absoluteUrl(`assets/front/img/partners/${partner.image}`)} alt="" loading="lazy" />
+                </a>
               ))}
             </div>
           </div>
@@ -285,139 +267,120 @@ export function Home() {
 
 export function BlogEntryMeta({ blog, t }) {
   return (
-    <div className="entry-content">
-      <div className="entry-meta">
-        <ul>
-          <li>
-            <span>
-              <i className="fas fa-user" />
-              <a href={routeUrl('/blogs').concat(`?category=${blog.category_id}`)}>{blog.category_name}</a>
-            </span>
-          </li>
-          <li>
-            <span>
-              <i className="fas fa-calendar-alt" />
-              <a href="#">{blog.created_at}</a>
-            </span>
-          </li>
-        </ul>
+    <div className="pr-blog-body">
+      <div className="pr-blog-meta">
+        <a href={routeUrl('/blogs').concat(`?category=${blog.category_id}`)}>{blog.category_name}</a>
+        <span>{blog.created_at}</span>
       </div>
-      <h3 className="title"><a href={blog.url}>{blog.title}</a></h3>
-      <a href={blog.url} className="read-btn">{t('Read More')}</a>
+      <h3><a href={blog.url}>{blog.title}</a></h3>
+      <a href={blog.url} style={{ color: '#0f766e', fontWeight: 600, fontSize: '0.9rem', textDecoration: 'none' }}>
+        {t('Read More')}
+      </a>
     </div>
   );
 }
 
 export function UserCard({ u, t }) {
   return (
-    <div className="user-item">
-      <div className="title">
-        <img className="lazy" data-src={u.photo} alt="user" />
-        <h5>{u.name}</h5>
-        <span>{u.username}</span>
+    <div className="pr-user-card">
+      <img className="pr-user-avatar" src={u.photo} alt={u.name} loading="lazy" />
+      <div>
+        <h4>{u.name}</h4>
+        <div className="pr-user-handle">@{u.username}</div>
       </div>
-      <div className="user-button">
-        <ul>
-          <li>
-            <a href={u.url} className="main-btn" target="_blank" rel="noopener noreferrer">
-              <i className="fas fa-eye" />{t('View Profile')}
-            </a>
-          </li>
-          {u.can_follow && !u.is_following && (
-            <li>
-              <a href={u.follow_url} className="main-btn"><i className="fal fa-user-plus" />{t('Follow')}</a>
-            </li>
-          )}
-          {u.can_follow && u.is_following && (
-            <li>
-              <a href={u.unfollow_url} className="main-btn"><i className="fal fa-user-minus" />{t('Unfollow')}</a>
-            </li>
-          )}
-        </ul>
+      <div className="pr-user-actions">
+        <a href={u.url} className="pr-btn pr-btn-primary" style={{ height: 34, paddingInline: 14, fontSize: '0.82rem' }} target="_blank" rel="noopener noreferrer">
+          {t('View Profile')}
+        </a>
+        {u.can_follow && !u.is_following && (
+          <a href={u.follow_url} className="pr-btn pr-btn-secondary" style={{ height: 34, paddingInline: 14, fontSize: '0.82rem' }}>
+            {t('Follow')}
+          </a>
+        )}
+        {u.can_follow && u.is_following && (
+          <a href={u.unfollow_url} className="pr-btn pr-btn-secondary" style={{ height: 34, paddingInline: 14, fontSize: '0.82rem' }}>
+            {t('Unfollow')}
+          </a>
+        )}
       </div>
-      <div className="social-box">
-        <ul className="social-link">
-          {(u.socials || []).map((social, i) => (
-            <li key={i}><a href={social.url} className="facebook" target="_blank" rel="noopener noreferrer"><i className={social.icon} /></a></li>
+      {(u.socials || []).length > 0 && (
+        <ul className="pr-user-socials">
+          {u.socials.map((social, i) => (
+            <li key={i}>
+              <a href={social.url} target="_blank" rel="noopener noreferrer" aria-label={social.icon || 'social'}>
+                <i className={social.icon} />
+              </a>
+            </li>
           ))}
         </ul>
-      </div>
+      )}
     </div>
   );
 }
 
-export function PricingTabs({ terms, packages, t, be, featured }) {
+export function PricingTabs({ terms, packages, t, be }) {
   const [activeTerm, setActiveTerm] = useState(null);
   const effectiveTerms = terms && terms.length ? terms : ['Monthly'];
   const current = activeTerm || effectiveTerms[0];
 
-  const shown = (packages || []).filter((p) => {
-    const termKey = (p.term_raw || '').toLowerCase();
-    return termKey === current.toLowerCase();
-  });
+  const shown = (packages || []).filter((p) => (p.term_raw || '').toLowerCase() === current.toLowerCase());
 
   return (
-    <React.Fragment>
+    <div>
       {effectiveTerms.length > 1 && (
-        <div className="row justify-content-center">
-          <div className="col-lg-4">
-            <div className="pricing-tabs text-center">
-              <ul className="nav nav-tabs">
-                {effectiveTerms.map((term) => (
-                  <li className="nav-item mr-1" key={term}>
-                    <a
-                      className={`nav-link${current === term ? ' active' : ''}`}
-                      href="#"
-                      onClick={(e) => { e.preventDefault(); setActiveTerm(term); }}
-                    >
-                      {t(term)}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
-      <div className="pricing-wrapper tab-content">
-        <div className="tab-pane show active fade">
-          <div className="row no-gutters">
-            {shown.map((pkg) => (
-              <div className="col-lg-4 col-md-6 col-sm-12" key={pkg.id}>
-                <div className="pricing-item">
-                  <div className="title">
-                    <h3>{pkg.title}</h3>
-                    <h2 className="price">
-                      {pkg.price != null && be.base_currency_symbol_position === 'left' ? be.base_currency_symbol : ''}
-                      {pkg.price == null ? t('Free') : pkg.price}
-                      {pkg.price != null && be.base_currency_symbol_position === 'right' ? be.base_currency_symbol : ''}
-                      <span className="month">/ {pkg.term}</span>
-                    </h2>
-                  </div>
-                  <div className="pricing-body">
-                    <ul className="list">
-                      {pkg.items.map((item, i) => (
-                        <li className={item.checked ? 'checked' : 'unchecked'} key={i}>
-                          {t(item.key)}
-                          {item.note === 'unlimited' ? ` ${t('unlimited')}` : item.note}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="pricing-button">
-                    {pkg.trial && (
-                      <a href={pkg.trial_url} className="main-btn">{t('Trial')}</a>
-                    )}
-                    {pkg.price == null
-                      ? <a href={pkg.url} className="main-btn">{t('Signup')}</a>
-                      : <a href={pkg.url} className="main-btn">{t('Purchase')}</a>}
-                  </div>
-                </div>
-              </div>
+        <div style={{ textAlign: 'center' }}>
+          <div className="pr-term-tabs" role="tablist">
+            {effectiveTerms.map((term) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={current === term}
+                className={`pr-term-tab${current === term ? ' is-active' : ''}`}
+                key={term}
+                onClick={() => setActiveTerm(term)}
+              >
+                {t(term)}
+              </button>
             ))}
           </div>
         </div>
+      )}
+      <div className="pr-grid-3">
+        {shown.map((pkg, idx) => (
+          <div className={`pr-plan-card${shown.length === 3 && idx === 1 ? ' is-featured' : ''}`} key={pkg.id}>
+            <div>
+              <h3 className="pr-plan-title">{pkg.title}</h3>
+              <p className="pr-plan-price">
+                {pkg.price != null && be.base_currency_symbol_position === 'left' ? be.base_currency_symbol : ''}
+                {pkg.price == null ? t('Free') : pkg.price}
+                {pkg.price != null && be.base_currency_symbol_position === 'right' ? be.base_currency_symbol : ''}
+                <span>/ {pkg.term}</span>
+              </p>
+            </div>
+            <ul className="pr-plan-features">
+              {pkg.items.map((item, i) => (
+                <li className={item.checked ? '' : 'is-off'} key={i}>
+                  <span className={`pr-plan-check ${item.checked ? 'is-on' : 'is-off'}`}>
+                    {item.checked ? '✓' : '×'}
+                  </span>
+                  <span>
+                    {t(item.key)}
+                    {item.note === 'unlimited' ? ` ${t('unlimited')}` : item.note}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="pr-plan-actions">
+              {pkg.trial && (
+                <a href={pkg.trial_url} className="pr-btn pr-btn-secondary">{t('Trial')}</a>
+              )}
+              <a href={pkg.url} className="pr-btn pr-btn-primary">
+                {pkg.price == null ? t('Signup') : t('Purchase')}
+              </a>
+            </div>
+          </div>
+        ))}
       </div>
-    </React.Fragment>
+    </div>
   );
 }
