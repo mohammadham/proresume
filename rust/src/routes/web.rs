@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, auth, checkout, cron, front_api, gateways, misc, spa};
+use crate::http::handlers::{assets, auth, checkout, cron, front_api, gateways, misc, spa, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -24,6 +24,17 @@ pub fn routes(route: &mut Router) {
     route.get("/login", spa::serve);
     route.post("/login", checkout::login);
     route.get("/user/logout", auth::logout);
+    route.prefix("/user").group(|route| {
+        route.get("/dashboard", user_panel::dashboard);
+        route.get("/profile", user_panel::profile_form);
+        route.post("/profile-update", user_panel::profile_update);
+        route.get("/change-password", user_panel::password_form);
+        route.post("/update-password", user_panel::password_update);
+        route.post("/change-status", user_panel::toggle_status);
+        route.get("/payment-log", user_panel::payment_log);
+        route.get("/follower-list", user_panel::follower_list);
+        route.get("/following-list", user_panel::following_list);
+    });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
     route.post("/password/email", auth::send_reset_link);

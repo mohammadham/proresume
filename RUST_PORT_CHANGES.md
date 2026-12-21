@@ -256,3 +256,15 @@
   - `GET /subcheck`: بررسی عضویت‌های منقضی‌شده دیروز (بدون پکیج فعال) و عضویت‌های نزدیک به انقضا (بر اساس `expiration_reminder`) و ارسال ایمیل با خروجی JSON گزارشی.
   - `GET /check-payment`: بررسی عضویت‌های در انتظار `Iyzico` (ثبت وضعیت آمادگی تا زمان پورت آداپتور درگاه Iyzico).
 - **تست واحد:** افزودن تست `parse_features_handles_valid_empty_and_invalid_json`؛ مجموع تست‌های واحد: **11 passed; 0 failed**.
+
+## ۲۱. موتور SSR سبک Rust و هسته پنل کاربر (`ssr.rs`، `user_panel.rs`)
+- **موتور قالب سمت سرور بدون نیاز به Node/React (`rust/src/support/ssr.rs`):** رندر HTML سریع و ایمن در برابر XSS با تابع `esc()`، پشتیبانی کامل از RTL/LTR، رنگ برند پویا، سایدبار، کارت‌های آماری، جداول، فرم‌ها و پیام‌های flash.
+- **هسته پنل کاربر (`rust/src/http/handlers/user_panel.rs`، محافظت‌شده با نشست `user_id`):**
+  - `GET /user/dashboard` (آمار واقعی مهارت‌ها، نمونه‌کارها، خدمات، نظرات، وبلاگ، تجربیات، دستاوردها، دنبال‌کنندگان، دنبال‌شوندگان، پکیج فعال و ۱۰ عضویت اخیر)
+  - `GET /user/profile` و `POST /user/profile-update` (ویرایش پروفایل با بررسی یکتایی `username`)
+  - `GET /user/change-password` و `POST /user/update-password` (تغییر رمز bcrypt با بررسی رمز فعلی و تکرار)
+  - `POST /user/change-status` (تغییر وضعیت نمایش پروفایل)
+  - `GET /user/payment-log` (سوابق پرداخت و عضویت‌ها)
+  - `GET /user/follower-list` و `GET /user/following-list`
+- **تطابق ریدایرکت ورود (`checkout.rs`):** پیش‌فرض ریدایرکت پس از ورود موفق به `/user/dashboard` (مطابق Laravel) برگردانده شد.
+- **تست واحد:** تست‌های `esc_neutralizes_html_special_chars` و `validate_profile_update_requires_core_fields` اضافه شدند؛ مجموع تست‌ها: **13 passed; 0 failed**.

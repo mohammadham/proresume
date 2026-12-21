@@ -984,7 +984,7 @@ pub async fn login(session: Session, site: Section<Site>, request: Request) -> l
         session.put("user_id", uid);
         let redirect = session
             .get::<String>("link")
-            .unwrap_or_else(|| format!("{}/", site.base_url()));
+            .unwrap_or_else(|| format!("{}/user/dashboard", site.base_url()));
         session.forget("link");
         return Ok(Json(json!({
             "ok": true,

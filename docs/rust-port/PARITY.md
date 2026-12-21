@@ -32,7 +32,7 @@
 
 | بخش | مرجع PHP | توضیح |
 | --- | --- | --- |
-| پنل کاربر (Blade) | ۴۰ کنترلر، ۲۱۰ ویو | داشبورد، پروفایل، تنظیمات، نمونه‌کارها، رزرو نوبت، API Integration و ... |
+| پنل کاربر (هسته SSR + ماژول‌ها) | ۴۴ کنترلر، ۲۱۰ ویو | **هسته SSR پیاده شد (بخش ۲۱):** `/user/dashboard`, `/user/profile`, `/user/profile-update`, `/user/change-password`, `/user/update-password`, `/user/change-status`, `/user/payment-log`, `/user/follower-list`, `/user/following-list`. ماژول‌های CRUD باقی‌مانده (رزومه، وی‌کارت، وبلاگ، نمونه‌کار، نوبت‌دهی، API Integration، ...) در حال پورت هستند. |
 | پنل ادمین (Blade) | ۴۱ کنترلر، ۱۰۷ ویو | مدیریت کاربران، پکیج‌ها، درگاه‌ها، زبان‌ها، نقش‌ها و ... |
 | ۱۹ درگاه آنلاین دیگر | `app/Http/Controllers/Payment/*` | استرایپ، پی‌پال، ... همچنان ۴۲۲؛ کال‌بک‌های نوبت کاربر هم نیست |
 | refund/void/inquiry درگاه‌ها | همان کنترلرها | پیاده نشده |

@@ -4,3 +4,4 @@ pub mod mail;
 pub mod permissions;
 pub mod i18n;
 pub mod rows;
+pub mod ssr;
