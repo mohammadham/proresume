@@ -1,0 +1,94 @@
+# گزارش تغییرات انتقال به Laravel Rust
+
+این فایل فقط **اضافه‌شدنی** است. هر تغییر در انتهای لیست ثبت می‌شود و فایل اصلی Laravel PHP تغییر نمی‌کند.
+
+---
+
+## ۱. گراف پروژه و پلن
+- اسکریپت استخراج گراف در `tools/rust-port/extract_graph.mjs` ساخته شد (تحلیل ایستای PHP، Blade، روت‌ها، مهاجرت‌ها، اسکیمای نصب و SPA ری‌اکت).
+- خروجی‌ها: `docs/rust-port/PROJECT_GRAPH.md` و `docs/rust-port/project-graph.json`.
+- پلن کامل انتقال در `RUST_PORT_PLAN.md` نوشته شد.
+- راه‌اندازی MariaDB محلی (XAMPP) و سرور مرجع PHP روی `127.0.0.1:8001` برای ضبط پاسخ‌های `/api/front/*`.
+
+## ۲. اسکلت Laravel for Rust
+- پوشه `rust/` از اسکلت رسمی `github.com/laravel/rust` (شاخه `0.x`، سازگار با `laravel-rust 0.4`) ایجاد شد؛ `.git` اسکلت حذف شد.
+- `Cargo.toml` به نام `proresume-rust` و ویژگی‌های `database-mysql` و `database-sqlite` تغییر کرد.
+- فایل `rust/.env` برای اتصال به MariaDB (`mariadb://root@127.0.0.1:3306/proresume`)، نشست کوکی و کش فایل تنظیم شد.
+
+## ۳. بک‌اند عمومی SPA (`/api/front/*`) و هم‌ارزی JSON
+- همه ۲۲ اندپوینت `/api/front/*` در `rust/src/http/handlers/front_api.rs` پیاده شد (به‌علاوه `GET /changelanguage/{lang}`).
+- سرو فایل‌های SPA از `rust/public/react` (بیلد با base `/react/`) و دارایی‌های قالب از `../public/assets` (فقط خواندن) در `assets.rs`؛ فایل‌های `.php` زیر assets (مثل `style-base-color.php`) بدون اجرای PHP به CSS تبدیل می‌شوند.
+- `replaceBaseUrl` مثل PHP عملاً متن را بدون تغییر برمی‌گرداند.
+- رفع اختلاف یک‌روزه تاریخ بلاگ‌ها: تایم‌زون سشن اتصال sqlx با `SET time_zone = 'SYSTEM'` روی هر اتصال جدید (در `rust/src/config/database.rs` با `ConnectionConfig::initialize`) با PDO هم‌سان شد.
+- نتیجه مقایسه زنده با PHP روی ۱۲ اندپوینت GET: `home`, `pricing`, `blogs`, `contact`, `faqs`, `templates`, `cv-templates`, `vcards`, `users`, `pages/about-us`, `register/regular/10` **کاملاً یکسان**؛ `bootstrap` فقط در مقدار `csrf` متفاوت است (ذاتاً برای هر نشست متفاوت است).
+
+## ۴. فرانت‌اند React (SPA) و دارایی‌ها
+- بیلد `frontend/` با `npm run build` و کپی در `rust/public/react/` انجام شد؛ `spa.rs` علاوه بر `__SITEBASE__` و `__SITE_TITLE__`، جای‌نگهدار `/REACTBASE/` را با `{base}/react/` عوض می‌کند (مطابق `SpaController.php`).
+- رفع خطای دامنه متغیر در `frontend/src/main.jsx` (استفاده از `d` و `FL` بیرون از `then`) و یکسان‌سازی نام `csrfHeader` در `api.js`.
+- فرم ورود SPA: مدیریت پاسخ JSON جدید `/login` (هدایت به خانه در موفقیت، نمایش پیام خطا).
+- مسیرهای `/membership/trial/success` و `/membership/offline/success` هم در بک‌اند و هم در روتر SPA اضافه شدند و صفحه موفقیت را نشان می‌دهند.
+- مسیرهای داخلی SPA برای لینک‌های `membership/` در `isInternalLink` شناسایی می‌شوند.
+
+## ۵. چک‌اوت عضویت و ثبت‌نام کاربر (`checkout.rs`)
+- `POST /api/front/membership-checkout` مطابق `CheckoutRequest` اعتبارسنجی می‌شود (فیلدهای اجباری، ایمیل، `payment_method` وابسته به قیمت، رسید اجباری/تصویری برای درگاه‌های آفلاین).
+- محافظ سقف استفاده کوپن، مسیرهای آزمایشی (trial)، رایگان (price=0) و درگاه آفلاین با آپلود رسید در `public/assets/front/img/membership/receipt` پیاده شد.
+- `store()` مطابق `CheckoutController@store` کاربر و رکوردهای پیش‌فرض را می‌سازد: زبان‌های کاربر، `user_home_page_texts`، عضویت، مجوزها (ویژگی‌های پکیج + Contact/Footer Mail/Profile Listing)، `user_basic_settings`، ۷ روز هفته، ۱۰ درگاه کاربر، ۳ قالب ایمیل و افزایش `coupons.total_uses`. (تست شد و تعداد رکوردها تأیید و سپس داده تستی حذف شد.)
+- درگاه‌های پرداخت آنلاین هنوز منتقل نشده‌اند و پاسخ صریح ۴۲۲ با پیام «Online payment gateways are not available...» برمی‌گردد (به‌جای ادعای موفقیت).
+- ارسال ایمیل (MegaMailer) و تولید فاکتور PDF هنوز پیاده نشده است.
+
+## ۶. ورود وب (`POST /login`)
+- مطابق `User\Auth\LoginController@login`: اعتبارسنجی ایمیل/رمز، reCAPTCHA در صورت فعال بودن، بازکردن قفل حساب پس از ۱۵ دقیقه، بررسی تأیید ایمیل و مسدودبودن حساب، شمارش تلاش‌های ناموفق و مسدودسازی موقت، و ثبت `user_id` در نشست.
+- پاسخ‌ها برای SPA به‌صورت JSON (۴۲۲ برای خطا، ۲۰۰ با `ok` برای موفقیت) است.
+
+## ۷. REST API نسخه ۱ (`/api/v1/*`) و `/api/user`
+- همان مسیرهای `routes/api.php` پیاده شد: ثبت‌نام، ورود، خروج، پروفایل، ارائه‌دهندگان (فهرست/نقشه/جزئیات با `api_integration`)، بازه‌های نوبت، ثبت نوبت و نوبت‌های من.
+- احراز هویت با توکن سازگار با Sanctum (`Bearer {id}|{plain}` و ذخیره SHA-256)؛ بدون توکن پاسخ ۴۰۱ «Unauthenticated.»؛ پس از خروج توکن باطل می‌شود.
+- خروجی `providers` و `providers/map` با PHP یکسان است (فقط پیشوند آدرس در PHP شامل `/proresume` است). `feature_time` و `login_attempt_time` مثل PHP خام (`Y-m-d H:i:s`) برگردانده می‌شوند.
+- تست شد: ثبت‌نام → پروفایل → نوبت‌های من → خروج → ۴۰۱ → ورود مجدد. داده تستی حذف شد.
+
+## ۸. سند هم‌ارزی و باقی‌مانده‌ها
+- سند `docs/rust-port/PARITY.md` ساخته شد: وضعیت هر بخش نسبت به `app/` و `resources/` و فهرست کارهای باقی‌مانده.
+- اسکریپت کمکی `tools/rust-port/verify_cleanup.php` برای بررسی/حذف داده‌های تستی `zz_port_test_*` و `zz_api_test@example.com`.
+
+## ۹. ریویو کامل و اصلاحات (بازبینی کل پورت)
+بررسی دوباره همه کارها (کد Rust، فرانت SPA، تطابق با PHP) انجام شد. نسخه PHP (`app/`، `resources/`) تغییر نکرد.
+
+### باگ‌ها و مشکلات امنیتی رفع‌شده
+- **آپلود رسید کار نمی‌کرد:** `Request::parse` فایل آپلودی را رمزگشایی نمی‌کند؛ چک‌اوت به `request.validate::<CheckoutInput>()` با `#[validate(anyone)]` تغییر کرد. تست شد: PNG واقعی ذخیره شد (`1797835701.png`) و متن با پسوند png با ۴۲۲ رد شد.
+- **اعتبارسنجی رسید:** به‌جای اعتماد به پسوند کلاینت، `file.content_type()` باید `image/jpeg` یا `image/png` باشد و پسوند ذخیره از `file.extension()` گرفته می‌شود.
+- **قیمت سمت سرور:** قیمت از `package.price - coupon_amount` (یا صفر برای trial) محاسبه می‌شود و اجبار `payment_method` بر همان اساس است؛ دیگر نمی‌توان با فرستادن `price=0` پکیج پولی را رایگان گرفت. تست: پکیج ۱۰ با `price=0` و بدون روش پرداخت → ۴۲۲ `payment_method` و بدون ساخت کاربر. (این سخت‌گیری عمدی نسبت به PHP است.)
+- **Session fixation:** در `POST /login` قبل از گذاشتن `user_id` تابع `session.regenerate()` صدا زده می‌شود. بررسی شد کوکی نشست (`proresume_session`) با APP_KEY رمزنگاری‌شده است (خروجی `eyJpdiI...`) نه plaintext.
+- **Open redirect:** `referer` برگشتی پشت کوپن فقط اگر با آدرس سایت شروع شود پذیرفته می‌شود.
+- **توکن‌های قابل‌پیش‌بینی:** `uniqid_real` از xorshift به `laravel::str::random` (CSPRNG سیستم) تغییر کرد.
+- **XSS در `spa.rs`:** عنوان سایت و favicon پیش از درج در `<head>` HTML-escape می‌شوند.
+- **`assets.rs`:** `safe_rel` به‌جای بلاک‌کردن هر `..`، سگمنت‌محور است (فایل مجاز با `..` در نام دیگر ۴۰۴ نمی‌گیرد و traversal هنوز بسته است).
+- **کد مرده:** استاب ۵۰۱ `membership_checkout` از `front_api.rs` حذف شد.
+
+### باگ‌ها و اصلاحات REST API v1 (`api_v1.rs`)
+- **خطای ۵۰۰ در ثبت نوبت:** کوئری `user_basic_settings` ستون `user_id` را که `BasicSettingUserRow` لازم دارد انتخاب نمی‌کرد → اضافه شد.
+- **فیلد جاافتاده:** هنگام ساخت `customers`، `contact_number` از `users.phone` پر می‌شود (مثل PHP). تست شد: `09120000009` ثبت شد.
+- **رزرو همزمان (race):** بررسی ظرفیت و درج نوبت و افزایش `serial_reset` داخل یک تراکنش با `SELECT ... FOR UPDATE` روی `user_time_slots` انجام می‌شود. تست: ۳ رزرو روی اسلات با ظرفیت ۳ موفق (سریال ۰۰۰۱۹–۰۰۰۲۱)، رزرو چهارم ۴۰۹ «این بازه زمانی قبلاً رزرو شده است»، `serial_reset` برگشت به مقدار اولیه.
+- **مالکیت دسته‌بندی:** اگر `category_id` متعلق به همان ارائه‌دهنده نباشد، ۴۲۲ «The selected category id is invalid.» (به‌جای ذخیره دسته دیگری).
+- **جزئیات تراکنش آفلاین:** `transaction_details` مثل `json_encode("offline")` در PHP یعنی `"offline"` با کوتیشن ذخیره می‌شود.
+
+### فرانت‌اند SPA
+- `frontend/src/pages/Blog.jsx`: کامنت‌های Disqus از `page.disqus` (پاسخ API) خوانده می‌شود نه `data.bs.disqus` که هرگز وجود نداشت.
+- `frontend/src/main.jsx`: نمایش دوباره پیام flash با `setTimeout` حذف شد.
+- `frontend/src/pages/Success.jsx`: دکمه «برو به داشبورد» به خانه (`/`) تغییر کرد چون `/user/dashboard` در Rust نیست.
+- بیلد مجدد (`index-Bg2M5sO2.js`) و کپی به `rust/public/react`؛ بررسی `GET /` ۲۰۰ و لینک اسکریپت جدید.
+
+### تست‌های مجدد
+- `cargo build` بدون خطا؛ سرویس Rust روی 8010 دوباره اجرا شد.
+- `compare.js`: ۱۱ اندپوینت داده‌ای IDENTICAL؛ bootstrap فقط `$.csrf` متفاوت.
+- چک‌اوت: trial ساخت کاربر و رکوردها (سپس حذف)، آفلاین با رسید واقعی (سپس حذف فایل و رکورد)، رد رسید جعلی و رد `price=0` دستکاری‌شده.
+- ورود وب: رمز درست ۲۰۰ `{"ok":true,...}` با کوکی نشست جدید؛ رمز غلط ۴۲۲ «Credentials Does not Match!».
+- API v1: رزرو کامل اسلات، رزرو اضافه ۴۰۹، دسته نامعتبر ۴۲۲، `contact_number` درست، خروج/احراز هویت.
+- `verify_cleanup.php` همه کاربران تستی را حذف کرد (remaining test users: 0)؛ `serial_reset` ارائه‌دهنده ۶۲ به مقدار اولیه ۱۸ برگشت.
+
+### ریسک‌ها و کاستی‌های باقی‌مانده (گزارش، بدون ادعای رفع)
+- درگاه‌های آنلاین (۲۵ درگاه)، ارسال ایمیل/فاکتور PDF، پنل کاربر/ادمین، میکروسایت‌ها، ریست رمز، Push/کران و reCAPTCHA واقعی پیاده نشده‌اند (فهرست کامل در `docs/rust-port/PARITY.md`).
+- `bootstrap` فیلدهای `menus` و `socials` را خالی برمی‌گرداند چون مرجع PHP هم از ستون‌هایی می‌خواند که در دیتابیس فعلی نیستند (`basic_settings.menu` و `website_facebook`...)؛ نتیجه: منوی SPA فعلاً خالی است. اصلاح نیاز به تصمیم درباره منبع داده منو دارد.
+- `membership.settings` در Rust زیرمجموعه‌ای از `basic_extendeds` است (کل مدل مثل PHP نیست).
+- چک‌اوت Rust برخلاف PHP در یک تراکنش نیست؛ اگر ساخت رکوردی در وسط خطا بدهد ممکن است کاربر نیمه‌ساخته بماند. همچنین `payment_method` آفلاین هنوز به لیست درگاه‌های کاربر محدود نمی‌شود (مثل PHP).
+- سرویس‌های درگاه/پیامک/ایمیل و کدهای PHP ارجاعی تست نشده‌اند؛ فقط اندپوینت‌های ذکرشده با داده واقعی بررسی شدند. UI SPA با مرورگر مشاهده نشد و فقط بیلد و پاسخ ۲۰۰ آن بررسی شد.
+- سازگاری هش رمز PHP با `laravel::hash::check` روی هش واقعی کاربر تست نشد (ورود با کاربر ساخته‌شده توسط خود Rust تست شد؛ کاربران واقعی رمزشان در دسترس نبود).
