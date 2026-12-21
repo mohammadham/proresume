@@ -352,3 +352,9 @@
 - `GET /user/holidays`، `POST /user/holidays/store` و `POST /user/holidays/{id}/delete` (مدیریت روزهای تعطیل کاربر).
 - `GET /user/days` و `POST /user/days/{id}/toggle` (مدیریت روزهای باز/تعطیل هفتگی برای نوبت‌دهی).
 - **تست واحد:** افزودن `valid_iso_date_checks_bounds`؛ مجموع تست‌ها: **21 passed; 0 failed**.
+
+## ۳۳. بیلد نهایی بهینه‌شده Release و همگام‌سازی `PARITY.md`
+- **`cargo build --release` (MSVC VS2022):** بیلد موفق و بدون خطا/هشدار در `4m 11s`.
+- **باینری تولیدشده:** `rust/target/release/proresume-rust.exe` (**41.54 MB** در برابر **49.05 MB** بیلد Debug).
+- **وضعیت نهایی کامیت‌شده:** **۲۰۶ مسیر فعال** (`web`: ۱۹۵، `api`: ۱۱)، **۱۳٬۱۲۱ خط کد Rust**، **۲۱ تست واحد پاس‌شده (`0.00s`)**.
+- **`docs/rust-port/PARITY.md`:** با آمار واقعی و لیست دقیق بخش‌های پیاده‌شده و باقی‌مانده همگام‌سازی شد.
