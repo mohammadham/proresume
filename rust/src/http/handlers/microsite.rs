@@ -390,6 +390,116 @@ h1{{margin:0 0 4px;color:{accent}}}
     Ok(html_response(html))
 }
 
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct TenantBlogRow {
+    id: i64,
+    title: Option<String>,
+    content: Option<String>,
+}
+
+/// `GET /{username}/blogs` — tenant blog listing (SSR).
+pub async fn blogs(Params(username): Params<String>) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let rows = db::query!(
+        "SELECT id, title, CAST(content AS CHAR) AS content FROM user_blogs WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+    )
+    .select_as::<TenantBlogRow>()
+    .await?;
+    let mut cards = String::new();
+    for b in &rows {
+        let excerpt: String = b.content.clone().unwrap_or_default().chars().take(240).collect();
+        cards.push_str(&format!(
+            "<article class=\"card\"><h3>{}</h3><p>{}</p></article>",
+            esc(&b.title.clone().unwrap_or_default()),
+            esc(&excerpt),
+        ));
+    }
+    if cards.is_empty() {
+        cards.push_str("<p>No blog posts published yet.</p>");
+    }
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{uname} — Blogs</title>
+<style>body{{margin:0;font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a}}.wrap{{max-width:860px;margin:0 auto;padding:32px 20px}}.card{{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:18px;margin-bottom:14px}}a{{color:#007bff;text-decoration:none}}</style></head>
+<body><main class="wrap"><p><a href="/{uname}">&larr; Back to profile</a></p><h1>Blogs</h1>{cards}</main></body></html>"#,
+        uname = esc(&username),
+    );
+    Ok(html_response(html))
+}
+
+/// `GET /{username}/contact` — tenant contact form (SSR).
+pub async fn contact_form(
+    session: Session,
+    Params(username): Params<String>,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let csrf = session.token();
+    let flash_ok = session.get::<String>("success").unwrap_or_default();
+    let flash_err = session.get::<String>("error").unwrap_or_default();
+    let mut alert = String::new();
+    if !flash_ok.is_empty() {
+        alert.push_str(&format!("<div class=\"ok\">{}</div>", esc(&flash_ok)));
+    }
+    if !flash_err.is_empty() {
+        alert.push_str(&format!("<div class=\"err\">{}</div>", esc(&flash_err)));
+    }
+    let name = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
+    let html = format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contact {name}</title>
+<style>body{{margin:0;font-family:system-ui,sans-serif;background:#f8fafc}}.wrap{{max-width:600px;margin:40px auto;padding:28px;background:#fff;border:1px solid #e2e8f0;border-radius:12px}}input,textarea{{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin:6px 0 14px;box-sizing:border-box;font:inherit}}button{{background:#007bff;color:#fff;border:0;padding:11px 22px;border-radius:8px;font-weight:600;cursor:pointer}}.ok{{background:#dcfce7;color:#166534;padding:10px;border-radius:8px;margin-bottom:12px}}.err{{background:#fee2e2;color:#991b1b;padding:10px;border-radius:8px;margin-bottom:12px}}</style></head>
+<body><main class="wrap"><p><a href="/{uname}">&larr; Back to profile</a></p><h1>Contact {name}</h1>{alert}
+<form method="post" action="/{uname}/contact">
+<input type="hidden" name="_token" value="{csrf}">
+<label>Your Name *</label><input name="fullname" required>
+<label>Email *</label><input type="email" name="email" required>
+<label>Subject *</label><input name="subject" required>
+<label>Message *</label><textarea name="message" rows="5" required></textarea>
+<button type="submit">Send Message</button>
+</form></main></body></html>"#,
+        name = esc(name.trim()),
+        uname = esc(&username),
+        csrf = esc(&csrf),
+    );
+    Ok(html_response(html))
+}
+
+/// `POST /{username}/contact` — stores message in `user_contact_messages`.
+pub async fn contact_submit(
+    session: Session,
+    Params(username): Params<String>,
+    request: laravel::http::Request,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let f = request
+        .parse::<std::collections::HashMap<String, String>>()
+        .unwrap_or_default();
+    let fullname = f.get("fullname").map(|s| s.trim()).unwrap_or("");
+    let email = f.get("email").map(|s| s.trim()).unwrap_or("");
+    let subject = f.get("subject").map(|s| s.trim()).unwrap_or("");
+    let message = f.get("message").map(|s| s.trim()).unwrap_or("");
+    if fullname.is_empty() || email.is_empty() || subject.is_empty() || message.is_empty() {
+        session.flash("error", "All fields are required.");
+        return Ok(laravel::http::Redirect::to(&format!("/{}/contact", username)).into_response());
+    }
+    db::query!(
+        "INSERT INTO user_contact_messages (user_id, fullname, email, subject, message, created_at, updated_at) \
+         VALUES ({uid}, {fullname}, {email}, {subject}, {message}, NOW(), NOW())"
+    )
+    .insert()
+    .await?;
+    session.flash("success", "Message sent successfully!");
+    Ok(laravel::http::Redirect::to(&format!("/{}/contact", username)).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -325,3 +325,7 @@
 - **منو‌ساز واقعی (`menus`):** `GET /admin/menus` و `POST /admin/menus/update` با اعتبارسنجی آرایه JSON.
 - **نقش‌ها و مدیران:** `GET /admin/roles` و `GET /admin/admins`.
 - **تست واحد:** افزودن `validate_menu_json_requires_valid_array`؛ مجموع تست‌ها: **19 passed; 0 failed**.
+
+## ۲۸. زیرصفحات وبلاگ و فرم تماس میکروسایت مستأجر (`microsite.rs`)
+- `GET /{username}/blogs`: فهرست وبلاگ‌های منتشرشده مستأجر (SSR).
+- `GET /{username}/contact` و `POST /{username}/contact`: فرم تماس عمومی مستأجر با ذخیره مستقیم در جدول `user_contact_messages`.

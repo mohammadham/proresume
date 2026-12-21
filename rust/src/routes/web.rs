@@ -195,6 +195,9 @@ pub fn routes(route: &mut Router) {
     // ---------- Tenant microsites (must stay AFTER all static routes) ----------
     route.get("/{username}/vcard/{id}", microsite::vcard);
     route.get("/{username}/cv/{id}", microsite::cv);
+    route.get("/{username}/blogs", microsite::blogs);
+    route.get("/{username}/contact", microsite::contact_form);
+    route.post("/{username}/contact", microsite::contact_submit);
     route.get("/{username}", microsite::profile);
 
     route.fallback(async || laravel::abort(404));
