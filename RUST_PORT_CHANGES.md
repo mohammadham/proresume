@@ -284,3 +284,14 @@
   - `GET /{username}/cv/{id}`: رزومه چاپی عمومی (`user_cvs`).
 - **محافظت از تداخل مسیرها:** مسیرهای میکروسایت بعد از همه مسیرهای ثابت در `web.rs` ثبت شدند و لیست `is_reserved_slug` از همپوشانی با مسیرهای سیستمی جلوگیری می‌کند.
 - **تست واحد:** افزودن `reserved_slugs_never_shadow_system_routes`؛ مجموع تست‌ها: **15 passed; 0 failed**.
+
+## ۲۴. ماژول‌های CRUD پنل کاربر SSR (`user_crud.rs`)
+- **ایزوله‌سازی کامل مستأجر:** تمام کوئری‌ها روی `user_id` نشست احراز هویت‌شده قفل هستند.
+- **ماژول‌های پیاده‌شده:**
+  - مهارت‌ها (`GET /user/skills`, `POST /user/skills/store`, `POST /user/skills/{id}/delete`)
+  - خدمات (`GET /user/services`, `POST /user/services/store`, `POST /user/services/{id}/delete`)
+  - نمونه‌کارها (`GET /user/portfolios`, `POST /user/portfolios/store`, `POST /user/portfolios/{id}/delete`)
+  - شبکه‌های اجتماعی (`GET /user/socials`, `POST /user/socials/store`, `POST /user/socials/{id}/delete`)
+  - نوبت‌ها (`GET /user/appointments`, `POST /user/appointments/{id}/status`)
+- **منوی پنل کاربر:** لینک همه ماژول‌های جدید به سایدبار `user_panel.rs` اضافه شد.
+- **تست واحد:** افزودن `slugify_normalizes_titles`؛ مجموع تست‌ها: **16 passed; 0 failed**.

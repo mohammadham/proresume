@@ -9,4 +9,5 @@ pub mod gateways;
 pub mod microsite;
 pub mod misc;
 pub mod spa;
+pub mod user_crud;
 pub mod user_panel;

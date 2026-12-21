@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_panel};
+use crate::http::handlers::{admin_panel, assets, auth, checkout, cron, front_api, gateways, microsite, misc, spa, user_crud, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -34,6 +34,20 @@ pub fn routes(route: &mut Router) {
         route.get("/payment-log", user_panel::payment_log);
         route.get("/follower-list", user_panel::follower_list);
         route.get("/following-list", user_panel::following_list);
+        route.get("/skills", user_crud::skills_index);
+        route.post("/skills/store", user_crud::skills_store);
+        route.post("/skills/{id}/delete", user_crud::skills_delete);
+        route.get("/services", user_crud::services_index);
+        route.post("/services/store", user_crud::services_store);
+        route.post("/services/{id}/delete", user_crud::services_delete);
+        route.get("/portfolios", user_crud::portfolios_index);
+        route.post("/portfolios/store", user_crud::portfolios_store);
+        route.post("/portfolios/{id}/delete", user_crud::portfolios_delete);
+        route.get("/socials", user_crud::socials_index);
+        route.post("/socials/store", user_crud::socials_store);
+        route.post("/socials/{id}/delete", user_crud::socials_delete);
+        route.get("/appointments", user_crud::appointments_index);
+        route.post("/appointments/{id}/status", user_crud::appointments_status);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
