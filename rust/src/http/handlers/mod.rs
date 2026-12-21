@@ -12,6 +12,7 @@ pub mod front_api;
 pub mod gateways;
 pub mod microsite;
 pub mod misc;
+pub mod ops;
 pub mod spa;
 pub mod user_appointments;
 pub mod user_crud;

@@ -358,3 +358,8 @@
 - **باینری تولیدشده:** `rust/target/release/proresume-rust.exe` (**41.54 MB** در برابر **49.05 MB** بیلد Debug).
 - **وضعیت نهایی کامیت‌شده:** **۲۰۶ مسیر فعال** (`web`: ۱۹۵، `api`: ۱۱)، **۱۳٬۱۲۱ خط کد Rust**، **۲۱ تست واحد پاس‌شده (`0.00s`)**.
 - **`docs/rust-port/PARITY.md`:** با آمار واقعی و لیست دقیق بخش‌های پیاده‌شده و باقی‌مانده همگام‌سازی شد.
+
+## ۳۴. ابزارهای عملیاتی پنل کاربر و ادمین (`ops.rs`)
+- `GET /user/qr-code`: نمایش URL پروفایل و QR کدهای ذخیره‌شده کاربر (`user_qr_codes`).
+- `GET /admin/cache-clear`: پاک‌سازی کش و بازگشت به داشبورد ادمین.
+- `GET /admin/push-notification`: نمایش آمار مهمانان و مشترکین Web Push (`guests`, `push_subscriptions`).

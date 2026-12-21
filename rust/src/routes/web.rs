@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, spa, user_appointments, user_crud, user_crud_more, user_panel};
+use crate::http::handlers::{admin_crud, admin_crud_more, admin_panel, assets, auth, checkout, cron, domains, extras, front_api, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_panel};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -80,6 +80,7 @@ pub fn routes(route: &mut Router) {
         route.post("/holidays/{id}/delete", user_appointments::holidays_delete);
         route.get("/days", user_appointments::days_index);
         route.post("/days/{id}/toggle", user_appointments::days_toggle);
+        route.get("/qr-code", ops::user_qr_codes);
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
@@ -128,6 +129,8 @@ pub fn routes(route: &mut Router) {
         route.get("/ulinks", extras::admin_ulinks_index);
         route.post("/ulinks/store", extras::admin_ulinks_store);
         route.post("/ulinks/{id}/delete", extras::admin_ulinks_delete);
+        route.get("/cache-clear", ops::admin_cache_clear);
+        route.get("/push-notification", ops::admin_push_page);
         route.get("/payment-log", admin_panel::payment_log);
         route.get("/gateways", admin_panel::gateways_list);
         route.post("/gateways/{id}/toggle", admin_crud::gateway_toggle);
