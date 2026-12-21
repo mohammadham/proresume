@@ -23,7 +23,7 @@ fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<S
     }
 }
 
-async fn current_lang(session: &Session) -> laravel::Result<LanguageRow> {
+pub(crate) async fn current_lang(session: &Session) -> laravel::Result<LanguageRow> {
     let selected: Option<LanguageRow> = if let Some(code) = session.get::<String>("lang") {
         db::query!("SELECT id, name, code, is_default, rtl FROM languages WHERE code = {code} LIMIT 1")
             .select_one_as::<LanguageRow>()
@@ -40,7 +40,7 @@ async fn current_lang(session: &Session) -> laravel::Result<LanguageRow> {
         .or_abort(500)
 }
 
-fn trans(lang: &LanguageRow, key: &str) -> String {
+pub(crate) fn trans(lang: &LanguageRow, key: &str) -> String {
     i18n::trans(lang.code.as_deref().unwrap_or("en"), key)
 }
 
@@ -163,13 +163,13 @@ pub struct CheckoutInput {
 }
 
 /// Everything CheckoutController@store needs from the request.
-struct StoreArgs {
+pub(crate) struct StoreArgs {
     first_name: String,
     last_name: String,
     email: String,
     phone: String,
     username: String,
-    password: String,
+    password_hash: String,
     status: i64,
     address: Option<String>,
     city: Option<String>,
@@ -196,10 +196,52 @@ struct StoreArgs {
     coupon_amount: f64,
 }
 
+/// Rebuild StoreArgs from the checkout payload saved on the transaction.
+pub(crate) fn store_args_from_payload(
+    p: &Value,
+    transaction_id: &str,
+    transaction_details: String,
+) -> Option<StoreArgs> {
+    let s = |key: &str| p.get(key).and_then(|v| v.as_str()).map(|v| v.to_string());
+    let opt = |key: &str| s(key).filter(|v| !v.is_empty());
+    Some(StoreArgs {
+        first_name: s("first_name")?,
+        last_name: s("last_name")?,
+        email: s("email")?,
+        phone: s("phone")?,
+        username: s("username")?,
+        password_hash: s("password_hash")?,
+        status: p.get("status").and_then(|v| v.as_i64()).unwrap_or(1),
+        address: opt("address"),
+        city: opt("city"),
+        state: opt("state"),
+        country: opt("country"),
+        zip_code: opt("zip_code"),
+        payment_method: s("payment_method")?,
+        transaction_id: transaction_id.to_string(),
+        transaction_details: Some(transaction_details),
+        amount: p.get("price").and_then(|v| v.as_f64())?,
+        package_price: p.get("package_price").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        package_id: p.get("package_id").and_then(|v| v.as_i64())?,
+        package_features: s("package_features"),
+        is_trial: p.get("is_trial").and_then(|v| v.as_i64()).unwrap_or(0),
+        trial_days: p.get("trial_days").and_then(|v| v.as_i64()).unwrap_or(0),
+        receipt: None,
+        start_date: s("start_date"),
+        expire_date: s("expire_date"),
+        settings_json: s("settings_json").unwrap_or_else(|| "{}".to_string()),
+        currency: s("currency").unwrap_or_else(|| "USD".to_string()),
+        currency_symbol: s("currency_symbol").unwrap_or_default(),
+        website_title: s("website_title").unwrap_or_default(),
+        coupon: opt("coupon"),
+        coupon_amount: p.get("coupon_amount").and_then(|v| v.as_f64()).unwrap_or(0.0),
+    })
+}
+
 /// Mirror of CheckoutController@store: finds or creates the user and all of the
 /// default rows a new account gets (languages, home texts, membership,
 /// permissions, basic settings, days, user gateways, email templates).
-async fn store(args: StoreArgs) -> laravel::Result<i64> {
+pub(crate) async fn store(args: StoreArgs) -> laravel::Result<i64> {
     let username = args.username.clone();
     let existing = db::query!("SELECT id FROM users WHERE username = {username} LIMIT 1")
         .select_one_as::<IdRow>()
@@ -213,7 +255,7 @@ async fn store(args: StoreArgs) -> laravel::Result<i64> {
             let email = args.email.clone();
             let phone = args.phone.clone();
             let username = args.username.clone();
-            let password_hash = laravel::hash::make(&args.password).await?.as_str().to_string();
+            let password_hash = args.password_hash.clone();
             let status = args.status;
             let address = args.address.clone();
             let city = args.city.clone();
@@ -533,6 +575,9 @@ pub async fn membership_checkout(
     let clean = |s: &str| -> Option<String> {
         if s.is_empty() { None } else { Some(s.to_string()) }
     };
+    // Hash once; the online gateway flow stores only the hash in the
+    // transaction payload, never the plain password.
+    let password_hash = laravel::hash::make(&password).await?.as_str().to_string();
 
     if package_type == "trial" {
         let transaction_id = uniqid_real(8);
@@ -542,7 +587,7 @@ pub async fn membership_checkout(
             email: email.clone(),
             phone: phone.clone(),
             username: username.clone(),
-            password: password.clone(),
+            password_hash: password_hash.clone(),
             status: 1,
             address: clean(&address),
             city: clean(&city),
@@ -581,7 +626,7 @@ pub async fn membership_checkout(
             email: email.clone(),
             phone: phone.clone(),
             username: username.clone(),
-            password: password.clone(),
+            password_hash: password_hash.clone(),
             status: 1,
             address: clean(&address),
             city: clean(&city),
@@ -646,7 +691,7 @@ pub async fn membership_checkout(
             email: email.clone(),
             phone: phone.clone(),
             username: username.clone(),
-            password: password.clone(),
+            password_hash: password_hash.clone(),
             status: 0,
             address: clean(&address),
             city: clean(&city),
@@ -676,7 +721,53 @@ pub async fn membership_checkout(
         return Ok(Json(json!({"redirect": format!("{}/membership/offline/success", base)})).into_response());
     }
 
-    // Online gateways (the external payment providers) are a separate phase.
+    // Online gateways: ZarinPal, Zibal, IDPay, NextPay, Pay.ir, Bank Mellat.
+    let online_payload = json!({
+        "first_name": first_name,
+        "last_name": last_name,
+        "username": username,
+        "password_hash": password_hash,
+        "email": email,
+        "phone": phone,
+        "address": clean(&address),
+        "city": clean(&city),
+        "state": clean(&district),
+        "country": clean(&country),
+        "zip_code": clean(&post_code),
+        "payment_method": payment_method,
+        "package_id": package.id,
+        "package_title": package.title,
+        "package_price": package.price,
+        "package_features": package.features,
+        "price": price,
+        "coupon": coupon_code,
+        "coupon_amount": coupon_amount,
+        "is_trial": if package_type == "regular" { 0 } else { 1 },
+        "trial_days": if package_type == "regular" { 0 } else { trial_days },
+        "start_date": start_ymd,
+        "expire_date": expire_ymd,
+        "settings_json": settings_json,
+        "currency": currency,
+        "currency_symbol": currency_symbol,
+        "website_title": bs_title.unwrap_or_else(|| username.clone()),
+        "package_type": package_type,
+        "mode": "online",
+        "status": 1,
+        "receipt_name": Value::Null,
+    });
+    if let Some(resp) = crate::http::handlers::gateways::checkout_online(
+        &session,
+        &site,
+        &request,
+        &payment_method,
+        price,
+        &currency,
+        &online_payload,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     Ok(Json(json!({
         "errors": {"payment_method": ["Online payment gateways are not available in the Laravel for Rust port yet."]}
     }))

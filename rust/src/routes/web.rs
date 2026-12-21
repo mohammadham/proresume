@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{assets, checkout, front_api, misc, spa};
+use crate::http::handlers::{assets, checkout, front_api, gateways, misc, spa};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -33,6 +33,29 @@ pub fn routes(route: &mut Router) {
     route.post("/push", misc::push_store);
     route.get("/register/mode/{mode}/verify/{token}", misc::verify_email);
     route.get("/register/verify/{token}", misc::verify_email_legacy);
+    // ---------- Online payment gateway callbacks (no CSRF, like PHP) ----------
+    let no_csrf = |route: &mut laravel::routing::Route| {
+        route.without_middleware::<laravel::http::middleware::PreventRequestForgery>();
+    };
+    no_csrf(route.get("/zarinpal/success", gateways::zarinpal_success));
+    no_csrf(route.post("/zarinpal/success", gateways::zarinpal_success));
+    route.get("/zarinpal/cancel/membership", gateways::zarinpal_cancel);
+    no_csrf(route.get("/zibal/success", gateways::zibal_success));
+    no_csrf(route.post("/zibal/success", gateways::zibal_success));
+    route.get("/zibal/cancel/membership", gateways::zibal_cancel);
+    no_csrf(route.get("/idpay/success", gateways::idpay_success));
+    no_csrf(route.post("/idpay/success", gateways::idpay_success));
+    route.get("/idpay/cancel/membership", gateways::idpay_cancel);
+    no_csrf(route.get("/nextpay/success", gateways::nextpay_success));
+    no_csrf(route.post("/nextpay/success", gateways::nextpay_success));
+    route.get("/nextpay/cancel/membership", gateways::nextpay_cancel);
+    no_csrf(route.get("/payir/success", gateways::payir_success));
+    no_csrf(route.post("/payir/success", gateways::payir_success));
+    route.get("/payir/cancel/membership", gateways::payir_cancel);
+    no_csrf(route.get("/mellat/success", gateways::mellat_success));
+    no_csrf(route.post("/mellat/success", gateways::mellat_success));
+    route.get("/mellat/cancel/membership", gateways::mellat_cancel);
+
     route.get("/enamad/status", misc::enamad_status);
     route.get("/enamad/logo", misc::enamad_logo);
     route
