@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_themes};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, seo, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_themes};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -229,6 +229,9 @@ pub fn routes(route: &mut Router) {
 
     // ---------- Shared site assets and language switch ----------
     route.get("/changelanguage/{lang}", front_api::change_language);
+    route.get("/robots.txt", seo::robots_txt);
+    route.get("/sitemap.xml", seo::sitemap_xml);
+    route.get("/llms.txt", seo::llms_txt);
     route.get("/assets/{*path}", assets::serve);
     route.get("/react/{*path}", assets::spa_asset);
 

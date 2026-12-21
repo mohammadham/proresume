@@ -74,9 +74,48 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
     .await?;
 
     let base_attr = escape_attr(&base);
+    let site_title = bs
+        .as_ref()
+        .and_then(|b| b.website_title.clone())
+        .unwrap_or_else(|| "ProResume".to_string());
+    let site_title_attr = escape_attr(&site_title);
+    let og_desc = "Multi-tenant SaaS builder for personal websites, digital vCards, resumes/CVs, blogs, and online appointments.";
+    let json_ld = json!({
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "Organization",
+                "name": site_title,
+                "url": format!("{}/", base),
+            },
+            {
+                "@type": "WebSite",
+                "name": site_title,
+                "url": format!("{}/", base),
+                "inLanguage": if rtl == 1 { "fa" } else { "en" },
+            }
+        ]
+    });
     let mut head = format!(
-        "<meta name=\"csrf-token\" content=\"{}\"><script>window.__SITEBASE__ = {};</script>",
+        "<meta name=\"csrf-token\" content=\"{}\">\
+         <meta name=\"description\" content=\"{}\">\
+         <meta property=\"og:type\" content=\"website\">\
+         <meta property=\"og:title\" content=\"{}\">\
+         <meta property=\"og:description\" content=\"{}\">\
+         <meta property=\"og:url\" content=\"{}/\">\
+         <meta name=\"twitter:card\" content=\"summary_large_image\">\
+         <meta name=\"twitter:title\" content=\"{}\">\
+         <link rel=\"canonical\" href=\"{}/\">\
+         <script type=\"application/ld+json\">{}</script>\
+         <script>window.__SITEBASE__ = {};</script>",
         escape_attr(&session.token()),
+        escape_attr(og_desc),
+        site_title_attr,
+        escape_attr(og_desc),
+        base_attr,
+        site_title_attr,
+        base_attr,
+        json_ld,
         json!(base)
     );
     if let Some(bs) = &bs {

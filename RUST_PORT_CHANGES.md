@@ -402,3 +402,10 @@
 - **انتخابگر بصری تم (`user_themes.rs`):** `GET /user/themes` و `POST /user/themes/update` با نمایش کارت پیش‌نمایش همه قالب‌ها از `/assets/front/img/user/themes/*` و دکمه پیش‌نمایش زنده `/{username}`.
 - **آپلود امن تصویر پروفایل:** `POST /user/profile/photo` (بررسی MIME نوع تصویر `jpeg|png|gif|webp` و سقف `5MB`، نام‌گذاری تصادفی با `laravel::str::random`) + فرم آپلود در `/user/profile`.
 - **تست واحد:** افزودن ۲ تست جدید (`all_twelve_themes_plus_light_dark_resolve_cleanly`, `generated_theme_css_includes_accent_and_layout`)؛ مجموع تست‌ها: **26 passed; 0 failed**.
+
+## ۴۰. بسته کامل SEO / GEO / AEO (`seo.rs`, `spa.rs`, `microsite.rs`)
+- **`GET /robots.txt`**: اجازه ایندکس بخش عمومی، مسدودکردن `/admin/` و `/user/`، ارجاع به `/sitemap.xml` و `/llms.txt`.
+- **`GET /sitemap.xml`**: نقشه سایت XML پویا شامل صفحات اصلی، وبلاگ‌ها، صفحات پویا و پروفایل‌های فعال مستأجر (`/{username}`).
+- **`GET /llms.txt`**: مانیفست استاندارد GEO برای موتورهای پاسخ هوش مصنوعی شامل خلاصه برند، صفحات کلیدی و سوالات متداول (`faqs`).
+- **متا و داده‌های ساختاریافته JSON-LD:** افزودن `meta description`, `OpenGraph`, `Twitter Card`, `canonical` و `JSON-LD` (`Organization` + `WebSite` در `spa.rs` و `Person` در `microsite.rs`).
+- **تست واحد:** افزودن `xml_esc_escapes_all_entities`؛ مجموع تست‌ها: **27 passed; 0 failed**.

@@ -337,11 +337,25 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         theme_label = esc(theme_meta.label),
         badges_html = badges_html,
     );
+    let person_ld = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": "Person",
+        "name": full_name,
+        "url": format!("/{}", username),
+    });
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title>
+<meta name="description" content="{title} — Personal website, portfolio, services, CV, and digital vCard.">
+<meta property="og:type" content="profile">
+<meta property="og:title" content="{title}">
+<meta name="twitter:card" content="summary">
+<link rel="canonical" href="/{uname}">
+<script type="application/ld+json">{person_ld}</script>
 <style>{theme_css}</style></head><body>{inner}</body></html>"#,
         title = esc(title),
+        uname = esc(&username),
+        person_ld = person_ld,
         theme_css = theme_css,
         inner = inner,
     );
