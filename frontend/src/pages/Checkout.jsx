@@ -87,8 +87,10 @@ export function Checkout() {
 
   function totalAfterDiscount() {
     if (page.status === 'trial') return `${t('Free')} (${pkg.trial_days} days)`;
-    if (pkg.price == 0) return t('Free');
-    return pkg.price_formatted.replace(String(pkg.price), String(pkg.price - page.coupon_amount));
+    const finalAmt = Math.max(0, Number(pkg.price || 0) - Number(page.coupon_amount || 0));
+    if (finalAmt === 0) return t('Free');
+    const numStr = String(pkg.price_formatted || '').replace(/[0-9.,]+/g, finalAmt.toLocaleString('en-US'));
+    return numStr || String(finalAmt);
   }
 
   function applyCoupon() {

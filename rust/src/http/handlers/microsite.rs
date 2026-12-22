@@ -186,8 +186,16 @@ fn social_label(icon: &str) -> &str {
     else { "Link" }
 }
 
+/// Escape `</` so JSON-LD strings cannot break out of `<script>` tags.
+pub fn safe_json_ld(value: &serde_json::Value) -> String {
+    value.to_string().replace("</", "<\\/")
+}
+
 /// `GET /{username}` — public tenant profile / microsite (SSR).
-pub async fn profile(Params(username): Params<String>) -> laravel::Result<Response> {
+pub async fn profile(
+    Params(username): Params<String>,
+    site: laravel::config::Section<crate::config::site::Site>,
+) -> laravel::Result<Response> {
     let Some(u) = load_tenant(&username).await? else {
         return Err(laravel::abort(404));
     };
@@ -407,11 +415,13 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
         theme_label = esc(theme_meta.label),
         badges_html = badges_html,
     );
+    let base = site.base_url();
+    let canonical = format!("{}/{}", base, username);
     let mut graph = vec![serde_json::json!({
         "@type": "Person",
         "name": full_name,
         "description": geo_desc,
-        "url": format!("/{}", username),
+        "url": canonical,
     })];
     if !faq_pairs.is_empty() {
         let entities: Vec<serde_json::Value> = faq_pairs
@@ -429,10 +439,10 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
             "mainEntity": entities,
         }));
     }
-    let person_ld = serde_json::json!({
+    let person_ld = safe_json_ld(&serde_json::json!({
         "@context": "https://schema.org",
         "@graph": graph,
-    });
+    }));
     let kw_tag = if meta_kw.is_empty() {
         String::new()
     } else {
@@ -445,15 +455,18 @@ pub async fn profile(Params(username): Params<String>) -> laravel::Result<Respon
 {kw_tag}<meta property="og:type" content="profile">
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{meta_desc}">
+<meta property="og:url" content="{canonical}">
 <meta name="twitter:card" content="summary">
-<link rel="canonical" href="/{uname}">
-<link rel="alternate" type="text/plain" href="/{uname}/llms.txt" title="LLM Summary">
+<meta name="twitter:title" content="{title}">
+<meta name="twitter:description" content="{meta_desc}">
+<link rel="canonical" href="{canonical}">
+<link rel="alternate" type="text/plain" href="{canonical}/llms.txt" title="LLM Summary">
 <script type="application/ld+json">{person_ld}</script>
 <style>{theme_css}</style></head><body>{inner}</body></html>"#,
         title = esc(title),
         meta_desc = esc(meta_desc),
         kw_tag = kw_tag,
-        uname = esc(&username),
+        canonical = esc(&canonical),
         person_ld = person_ld,
         theme_css = theme_css,
         inner = inner,
@@ -663,5 +676,13 @@ mod tests {
         assert!(is_reserved_slug("zarinpal"));
         assert!(!is_reserved_slug("john_doe"));
         assert!(!is_reserved_slug("ali-rezaei"));
+    }
+
+    #[test]
+    fn safe_json_ld_escapes_closing_script_tag() {
+        let v = serde_json::json!({ "bio": "</script><script>alert(1)</script>" });
+        let s = safe_json_ld(&v);
+        assert!(!s.contains("</script>"));
+        assert!(s.contains("<\\/script>"));
     }
 }

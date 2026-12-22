@@ -190,7 +190,7 @@ export function Home() {
               {pbs.pricing_title && <span className="pr-eyebrow">{pbs.pricing_title}</span>}
               {pbs.pricing_subtitle && <h2>{pbs.pricing_subtitle}</h2>}
             </div>
-            <PricingTabs terms={page.terms} packages={page.packages} t={t} be={be} />
+            <PricingTabs terms={page.terms} packages={page.packages} t={t} />
           </div>
         </section>
       )}
@@ -318,7 +318,7 @@ export function UserCard({ u, t }) {
   );
 }
 
-export function PricingTabs({ terms, packages, t, be }) {
+export function PricingTabs({ terms, packages, t }) {
   const [activeTerm, setActiveTerm] = useState(null);
   const effectiveTerms = terms && terms.length ? terms : ['Monthly'];
   const current = activeTerm || effectiveTerms[0];

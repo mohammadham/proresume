@@ -112,26 +112,38 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
             }
         ]
     });
+    let json_ld_safe = json_ld.to_string().replace("</", "<\\/");
+    let og_locale = match lang.code.as_str() {
+        "fa" => "fa_IR",
+        "ar" => "ar_AR",
+        _ => "en_US",
+    };
     let mut head = format!(
         "<meta name=\"csrf-token\" content=\"{}\">\
          <meta name=\"description\" content=\"{}\">\
          <meta property=\"og:type\" content=\"website\">\
+         <meta property=\"og:locale\" content=\"{}\">\
          <meta property=\"og:title\" content=\"{}\">\
          <meta property=\"og:description\" content=\"{}\">\
          <meta property=\"og:url\" content=\"{}/\">\
          <meta name=\"twitter:card\" content=\"summary_large_image\">\
          <meta name=\"twitter:title\" content=\"{}\">\
+         <meta name=\"twitter:description\" content=\"{}\">\
          <link rel=\"canonical\" href=\"{}/\">\
+         <link rel=\"alternate\" type=\"text/plain\" href=\"{}/llms.txt\" title=\"LLM Summary\">\
          <script type=\"application/ld+json\">{}</script>\
          <script>window.__SITEBASE__ = {};</script>",
         escape_attr(&session.token()),
         escape_attr(og_desc),
+        og_locale,
         site_title_attr,
         escape_attr(og_desc),
         base_attr,
         site_title_attr,
+        escape_attr(og_desc),
         base_attr,
-        json_ld,
+        base_attr,
+        json_ld_safe,
         json!(base)
     );
     if let Some(bs) = &bs {

@@ -1384,6 +1384,19 @@ html[dir="rtl"] .pr-newsletter-btn svg {
   }
 }
 
+/* Accessible keyboard focus rings */
+.pr-btn:focus-visible,
+.pr-nav-link:focus-visible,
+.pr-burger:focus-visible,
+.pr-drawer-close:focus-visible,
+.pr-term-tab:focus-visible,
+.pr-faq-trigger:focus-visible,
+.pr-newsletter-btn:focus-visible,
+.pr-lang-select:focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

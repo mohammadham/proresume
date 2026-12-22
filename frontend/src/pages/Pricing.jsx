@@ -26,7 +26,7 @@ export function Pricing() {
     <Layout title="Pricing" breadcrumbTitle="Pricing">
       <section className="pr-section">
         <div className="pr-container">
-          <PricingTabs terms={page.terms} packages={page.packages} t={t} be={page.bex || {}} />
+          <PricingTabs terms={page.terms} packages={page.packages} t={t} />
         </div>
       </section>
     </Layout>
