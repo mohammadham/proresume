@@ -1705,6 +1705,13 @@ html[dir="rtl"] .pr-newsletter-btn svg {
   display: flex;
   gap: 14px;
   align-items: flex-start;
+  text-align: start;
+}
+
+.pr-info-item > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .pr-info-icon {

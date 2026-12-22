@@ -198,7 +198,9 @@ export function Login() {
                   </div>
                 )}
                 <div className="pr-auth-links">
-                  <a href={routeUrl('/password/reset')}>{t('Lost your password')}?</a>
+                  <a href={routeUrl('/password/reset')}>
+                    {/[?؟]$/.test(t('Lost your password')) ? t('Lost your password') : `${t('Lost your password')}?`}
+                  </a>
                   <span>
                     {t("Don't have an account?")} <a href={routeUrl('/pricing')}>{t('Click Here')}</a>
                   </span>

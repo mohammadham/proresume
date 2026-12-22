@@ -286,7 +286,7 @@ export function UserCard({ u, t }) {
       <img className="pr-user-avatar" src={u.photo} alt={u.name} loading="lazy" />
       <div>
         <h4>{u.name}</h4>
-        <div className="pr-user-handle">@{u.username}</div>
+        <div className="pr-user-handle" dir="ltr">@{u.username}</div>
       </div>
       <div className="pr-user-actions">
         <a href={u.url} className="pr-btn pr-btn-primary" style={{ height: 34, paddingInline: 14, fontSize: '0.82rem' }} target="_blank" rel="noopener noreferrer">
@@ -351,9 +351,7 @@ export function PricingTabs({ terms, packages, t, be }) {
             <div>
               <h3 className="pr-plan-title">{pkg.title}</h3>
               <p className="pr-plan-price">
-                {pkg.price != null && be.base_currency_symbol_position === 'left' ? be.base_currency_symbol : ''}
                 {pkg.price == null ? t('Free') : pkg.price}
-                {pkg.price != null && be.base_currency_symbol_position === 'right' ? be.base_currency_symbol : ''}
                 <span>/ {pkg.term}</span>
               </p>
             </div>
