@@ -4,7 +4,9 @@
 //! All dynamic values MUST pass through `esc()` to prevent XSS.
 
 use laravel::axum::http::header;
+use laravel::db;
 use laravel::http::{IntoResponse, Response};
+use laravel::prelude::Session;
 
 pub fn esc(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -42,6 +44,128 @@ pub struct PanelPage<'a> {
     pub flash_error: Option<&'a str>,
     pub nav: &'a [NavItem<'a>],
     pub body: &'a str,
+}
+
+#[derive(Debug, Clone, db::FromRow)]
+struct BrandInfoRow {
+    website_title: Option<String>,
+    base_color: Option<String>,
+}
+
+/// Shared panel brand & RTL resolver (`website_title`, `base_color`, `rtl`).
+pub async fn panel_brand(session: &Session) -> (String, String, bool) {
+    let brand = db::query!(
+        "SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1"
+    )
+    .select_one_as::<BrandInfoRow>()
+    .await
+    .ok()
+    .flatten();
+
+    let rtl = match session.get::<String>("lang") {
+        Some(code) => {
+            let db_rtl = db::query!("SELECT rtl FROM languages WHERE code = {code} LIMIT 1")
+                .scalar::<i64>()
+                .await
+                .ok()
+                .flatten();
+            match db_rtl {
+                Some(v) => v == 1,
+                None => matches!(code.trim().to_lowercase().as_str(), "fa" | "ar" | "he" | "ur"),
+            }
+        }
+        None => db::query!("SELECT rtl FROM languages WHERE is_default = 1 LIMIT 1")
+            .scalar::<i64>()
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(0) == 1,
+    };
+
+    match brand {
+        Some(b) => (
+            b.website_title.unwrap_or_else(|| "ProResume".to_string()),
+            b.base_color.unwrap_or_else(|| "007bff".to_string()),
+            rtl,
+        ),
+        None => ("ProResume".to_string(), "007bff".to_string(), rtl),
+    }
+}
+
+/// Unified User Panel sidebar navigation.
+pub fn user_nav(active: &str, rtl: bool) -> Vec<NavItem<'static>> {
+    let l = |en: &'static str, fa: &'static str| if rtl { fa } else { en };
+    vec![
+        NavItem { label: l("Dashboard", "پیشخوان"), href: "/user/dashboard", active: active == "dashboard" },
+        NavItem { label: l("Edit Profile", "ویرایش پروفایل"), href: "/user/profile", active: active == "profile" },
+        NavItem { label: l("Site Settings", "تنظیمات سایت"), href: "/user/basic-settings", active: active == "settings" },
+        NavItem { label: l("Themes", "قالب‌ها"), href: "/user/themes", active: active == "themes" },
+        NavItem { label: l("SEO / GEO / AEO", "سئو و هوش مصنوعی"), href: "/user/seo", active: active == "seo" },
+        NavItem { label: l("Appointments", "نوبت‌ها"), href: "/user/appointments", active: active == "appointments" },
+        NavItem { label: l("Time Slots", "بازه زمانی نوبت"), href: "/user/time-slots", active: active == "time-slots" },
+        NavItem { label: l("Weekly Days", "روزهای کاری"), href: "/user/days", active: active == "days" },
+        NavItem { label: l("Holidays", "تعطیلات"), href: "/user/holidays", active: active == "holidays" },
+        NavItem { label: l("Booking Settings", "تنظیمات نوبت‌دهی"), href: "/user/appointment-settings", active: active == "appointment-settings" },
+        NavItem { label: l("vCards", "کارت ویزیت‌ها"), href: "/user/vcards", active: active == "vcards" },
+        NavItem { label: l("CV Builder", "رزومه‌ساز"), href: "/user/cvs", active: active == "cvs" },
+        NavItem { label: l("Skills", "مهارت‌ها"), href: "/user/skills", active: active == "skills" },
+        NavItem { label: l("Services", "خدمات"), href: "/user/services", active: active == "services" },
+        NavItem { label: l("Portfolios", "نمونه‌کارها"), href: "/user/portfolios", active: active == "portfolios" },
+        NavItem { label: l("Experiences", "سوابق شغلی"), href: "/user/job-experiences", active: active == "exp" },
+        NavItem { label: l("Educations", "تحصیلات"), href: "/user/educations", active: active == "edu" },
+        NavItem { label: l("Achievements", "دستاوردها"), href: "/user/achievements", active: active == "ach" },
+        NavItem { label: l("Testimonials", "نظرات مشتریان"), href: "/user/testimonials", active: active == "testi" },
+        NavItem { label: l("Blogs", "وبلاگ"), href: "/user/blogs", active: active == "blogs" },
+        NavItem { label: l("Social Links", "شبکه‌های اجتماعی"), href: "/user/socials", active: active == "socials" },
+        NavItem { label: l("Messages", "پیام‌ها"), href: "/user/messages", active: active == "messages" },
+        NavItem { label: l("QR Codes", "کد QR"), href: "/user/qr-code", active: active == "qr" },
+        NavItem { label: l("API Integration", "اتصال API"), href: "/user/api-integration", active: active == "api" },
+        NavItem { label: l("Watermark & Enamad", "واترمارک و اینماد"), href: "/user/watermark-enamad", active: active == "wm" },
+        NavItem { label: l("Custom Domain", "دامنه اختصاصی"), href: "/user/domains", active: active == "domains" },
+        NavItem { label: l("Payment Log", "گزارش پرداخت"), href: "/user/payment-log", active: active == "payments" },
+        NavItem { label: l("Change Password", "تغییر رمز عبور"), href: "/user/change-password", active: active == "password" },
+        NavItem { label: l("Followers", "دنبال‌کنندگان"), href: "/user/follower-list", active: active == "followers" },
+        NavItem { label: l("Following", "دنبال‌شوندگان"), href: "/user/following-list", active: active == "following" },
+        NavItem { label: l("Logout", "خروج"), href: "/user/logout", active: false },
+    ]
+}
+
+/// Unified Admin Panel sidebar navigation.
+pub fn admin_nav(active: &str, rtl: bool) -> Vec<NavItem<'static>> {
+    let l = |en: &'static str, fa: &'static str| if rtl { fa } else { en };
+    vec![
+        NavItem { label: l("Dashboard", "پیشخوان"), href: "/admin/dashboard", active: active == "dashboard" },
+        NavItem { label: l("Users", "کاربران"), href: "/admin/register-user", active: active == "users" },
+        NavItem { label: l("Packages", "بسته‌ها"), href: "/admin/packages", active: active == "packages" },
+        NavItem { label: l("Payment Log", "گزارش پرداخت"), href: "/admin/payment-log", active: active == "payments" },
+        NavItem { label: l("Gateways", "درگاه‌های پرداخت"), href: "/admin/gateways", active: active == "gateways" },
+        NavItem { label: l("Gateway Plugins", "افزونه‌های درگاه"), href: "/admin/gateways/plugins", active: active == "plugins" },
+        NavItem { label: l("Offline Gateways", "پرداخت آفلاین"), href: "/admin/offline-gateways", active: active == "offline" },
+        NavItem { label: l("Transactions", "تراکنش‌ها"), href: "/admin/transactions", active: active == "transactions" },
+        NavItem { label: l("Coupons", "کدهای تخفیف"), href: "/admin/coupons", active: active == "coupons" },
+        NavItem { label: l("Blogs", "وبلاگ"), href: "/admin/blogs", active: active == "blogs" },
+        NavItem { label: l("Pages", "صفحات"), href: "/admin/pages", active: active == "pages" },
+        NavItem { label: l("FAQs", "پرسش‌های متداول"), href: "/admin/faqs", active: active == "faqs" },
+        NavItem { label: l("Features", "ویژگی‌ها"), href: "/admin/features", active: active == "features" },
+        NavItem { label: l("Testimonials", "نظرات"), href: "/admin/testimonials", active: active == "testimonials" },
+        NavItem { label: l("Partners", "همکاران"), href: "/admin/partners", active: active == "partners" },
+        NavItem { label: l("Processes", "مراحل کار"), href: "/admin/processes", active: active == "processes" },
+        NavItem { label: l("Menu Builder", "منوساز"), href: "/admin/menus", active: active == "menus" },
+        NavItem { label: l("Popups", "پاپ‌آپ‌ها"), href: "/admin/popups", active: active == "popups" },
+        NavItem { label: l("SEO", "سئو"), href: "/admin/seo", active: active == "seo" },
+        NavItem { label: l("Site Settings", "تنظیمات سایت"), href: "/admin/basic-settings", active: active == "settings" },
+        NavItem { label: l("Domains", "دامنه‌ها"), href: "/admin/domains", active: active == "domains" },
+        NavItem { label: l("Socials", "شبکه‌های اجتماعی"), href: "/admin/socials", active: active == "socials" },
+        NavItem { label: l("Mail Templates", "قالب ایمیل"), href: "/admin/mail-templates", active: active == "mail" },
+        NavItem { label: l("Useful Links", "لینک‌های مفید"), href: "/admin/ulinks", active: active == "ulinks" },
+        NavItem { label: l("Roles", "نقش‌ها"), href: "/admin/roles", active: active == "roles" },
+        NavItem { label: l("Admins", "مدیران"), href: "/admin/admins", active: active == "admins" },
+        NavItem { label: l("Languages", "زبان‌ها"), href: "/admin/languages", active: active == "languages" },
+        NavItem { label: l("Subscribers", "مشترکین"), href: "/admin/subscribers", active: active == "subscribers" },
+        NavItem { label: l("Push Notification", "اعلان وب"), href: "/admin/push-notification", active: active == "push" },
+        NavItem { label: l("Clear Cache", "پاکسازی کش"), href: "/admin/cache-clear", active: false },
+        NavItem { label: l("Logout", "خروج"), href: "/admin/logout", active: false },
+    ]
 }
 
 pub fn render_panel(p: &PanelPage<'_>) -> Response {
@@ -85,6 +209,12 @@ pub fn render_panel(p: &PanelPage<'_>) -> Response {
         }
     }
 
+    let font_family = if p.rtl {
+        "'Vazirmatn',system-ui,-apple-system,sans-serif"
+    } else {
+        "system-ui,-apple-system,\"Segoe UI\",'Vazirmatn',sans-serif"
+    };
+
     let html = format!(
         r#"<!doctype html>
 <html lang="{lang}" dir="{dir}">
@@ -93,43 +223,53 @@ pub fn render_panel(p: &PanelPage<'_>) -> Response {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf-token" content="{csrf}">
 <title>{title} — {brand}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{{--base:{color_css};--bg:#f4f6f9;--card:#fff;--text:#1e293b;--muted:#64748b;--border:#e2e8f0}}
+:root{{--base:{color_css};--bg:#f4f6f9;--card:#fff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0}}
 *{{box-sizing:border-box}}
-body{{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}}
+body{{margin:0;font-family:{font_family};background:var(--bg);color:var(--text);line-height:1.6;-webkit-font-smoothing:antialiased}}
+[dir="rtl"] body,[dir="rtl"] input,[dir="rtl"] select,[dir="rtl"] textarea,[dir="rtl"] button{{letter-spacing:0}}
 .shell{{display:flex;min-height:100vh}}
-.sidebar{{width:240px;background:#0f172a;color:#e2e8f0;padding:20px 14px;flex-shrink:0}}
-.brand{{font-size:18px;font-weight:700;padding:4px 10px 18px;color:#fff;border-bottom:1px solid #1e293b;margin-bottom:12px}}
-.nav-item{{display:block;color:#cbd5e1;text-decoration:none;padding:9px 12px;border-radius:8px;margin-bottom:4px;font-size:14px}}
-.nav-item:hover,.nav-item.active{{background:var(--base);color:#fff}}
+.sidebar{{width:252px;background:#0f172a;color:#e2e8f0;padding:18px 12px;flex-shrink:0;display:flex;flex-direction:column;gap:2px}}
+.brand{{font-size:17px;font-weight:700;padding:6px 12px 16px;color:#fff;border-bottom:1px solid #1e293b;margin-bottom:10px}}
+.nav-item{{display:block;color:#cbd5e1;text-decoration:none;padding:8px 12px;border-radius:9px;font-size:13.5px;font-weight:500;border-inline-start:3px solid transparent;transition:background .12s ease-out,color .12s ease-out,transform .1s ease-out}}
+.nav-item:hover{{background:rgba(255,255,255,.08);color:#fff}}
+.nav-item.active{{background:var(--base);color:#fff;border-inline-start-color:rgba(255,255,255,.65);font-weight:600}}
+.nav-item:active{{transform:scale(0.98)}}
 .main{{flex:1;min-width:0;display:flex;flex-direction:column}}
-.topbar{{background:var(--card);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;justify-content:space-between}}
-.topbar h1{{font-size:18px;margin:0}}
-.user-pill{{font-size:13px;color:var(--muted)}}
-.content{{padding:24px;max-width:1200px;width:100%}}
+.topbar{{background:rgba(255,255,255,.86);backdrop-filter:blur(16px) saturate(180%);-webkit-backdrop-filter:blur(16px) saturate(180%);border-bottom:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:20}}
+.topbar h1{{font-size:18px;font-weight:700;margin:0}}
+.user-pill{{font-size:13px;color:var(--muted);font-weight:500}}
+.content{{padding:24px;max-width:1240px;width:100%}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:14px;margin-bottom:20px}}
-.card{{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;margin-bottom:18px}}
+.card{{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:18px;box-shadow:0 1px 3px rgba(15,23,42,.04)}}
 .stat-label{{font-size:12px;color:var(--muted);margin-bottom:4px}}
 .stat-val{{font-size:26px;font-weight:700;color:var(--base)}}
 .table-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch;width:100%}}
 table{{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}}
 th,td{{text-align:start;padding:10px 12px;border-bottom:1px solid var(--border)}}
 th{{color:var(--muted);font-weight:600;background:#f8fafc}}
-.form-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}}
+.form-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}}
 .field{{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}}
 .field label{{font-size:13px;font-weight:600}}
-.field input,.field textarea,.field select{{padding:9px 11px;border:1px solid var(--border);border-radius:8px;font:inherit;background:#fff;width:100%}}
-.btn{{display:inline-block;background:var(--base);color:#fff;border:0;padding:10px 18px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;transition:opacity .15s}}
-.btn:hover{{opacity:.9}}
+.field input,.field textarea,.field select{{padding:9px 11px;border:1px solid var(--border);border-radius:9px;font:inherit;background:#fff;width:100%;transition:border-color .12s ease-out,box-shadow .12s ease-out}}
+.field input:focus,.field textarea:focus,.field select:focus{{outline:none;border-color:var(--base);box-shadow:0 0 0 3px rgba(0,123,255,.14)}}
+.btn{{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--base);color:#fff;border:0;padding:9px 16px;border-radius:9px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;text-decoration:none;transition:opacity .12s ease-out,transform .1s ease-out}}
+.btn:hover{{opacity:.92}}
+.btn:active{{transform:scale(0.97)}}
 .btn-outline{{background:transparent;color:var(--text);border:1px solid var(--border)}}
-.badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}}
+.btn-outline:hover{{background:#f8fafc}}
+.badge{{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600}}
 .badge-ok{{background:#dcfce7;color:#166534}}
 .badge-warn{{background:#fef9c3;color:#854d0e}}
 .badge-err{{background:#fee2e2;color:#991b1b}}
-.alert{{padding:10px 14px;border-radius:8px;margin-bottom:16px;font-size:14px}}
+.alert{{padding:11px 15px;border-radius:10px;margin-bottom:16px;font-size:14px}}
 .alert-ok{{background:#dcfce7;color:#166534;border:1px solid #86efac}}
 .alert-err{{background:#fee2e2;color:#991b1b;border:1px solid #fca5a5}}
-@media(max-width:768px){{.shell{{flex-direction:column}}.sidebar{{width:100%;display:flex;flex-wrap:wrap;gap:6px;padding:12px}}.brand{{width:100%;border-bottom:1px solid #1e293b;padding:0 0 8px;margin-bottom:4px}}.nav-item{{margin-bottom:0;padding:6px 10px;font-size:13px}}.content{{padding:14px}}.topbar{{padding:10px 14px}}}}
+@media(max-width:768px){{.shell{{flex-direction:column}}.sidebar{{width:100%;flex-direction:row;flex-wrap:wrap;gap:6px;padding:12px}}.brand{{width:100%;border-bottom:1px solid #1e293b;padding:0 0 8px;margin-bottom:4px}}.nav-item{{padding:6px 10px;font-size:12.5px;border-inline-start:0}}.content{{padding:14px}}.topbar{{padding:10px 14px}}}}
+@media(prefers-reduced-motion:reduce){{.nav-item,.btn,.field input,.field textarea,.field select{{transition:none!important;transform:none!important}}}}
 </style>
 </head>
 <body>
@@ -157,6 +297,7 @@ th{{color:var(--muted);font-weight:600;background:#f8fafc}}
         title = esc(p.title),
         brand = esc(p.brand),
         color_css = color_css,
+        font_family = font_family,
         nav_html = nav_html,
         user_name = esc(p.user_name),
         flash_html = flash_html,
@@ -176,5 +317,21 @@ mod tests {
             esc("<script>alert('x\"&')</script>"),
             "&lt;script&gt;alert(&#39;x&quot;&amp;&#39;)&lt;/script&gt;"
         );
+    }
+
+    #[test]
+    fn unified_navs_include_expected_routes() {
+        let u_en = user_nav("appointments", false);
+        assert!(u_en.iter().any(|i| i.href == "/user/appointments" && i.active));
+        assert!(u_en.iter().any(|i| i.href == "/user/time-slots"));
+        assert!(u_en.iter().any(|i| i.href == "/user/appointment-settings"));
+        assert!(u_en.iter().any(|i| i.href == "/user/themes"));
+
+        let u_fa = user_nav("vcards", true);
+        assert!(u_fa.iter().any(|i| i.href == "/user/vcards" && i.active && i.label == "کارت ویزیت‌ها"));
+
+        let a_en = admin_nav("packages", false);
+        assert!(a_en.iter().any(|i| i.href == "/admin/packages" && i.active));
+        assert!(a_en.iter().any(|i| i.href == "/admin/transactions"));
     }
 }

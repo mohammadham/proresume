@@ -13,7 +13,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, html_response, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{admin_nav, esc, html_response, panel_brand, render_panel, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct AdminRow {
@@ -23,12 +23,6 @@ struct AdminRow {
     last_name: Option<String>,
     password: Option<String>,
     status: i64,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -48,8 +42,8 @@ struct AdminPkgRow {
     title: Option<String>,
     price: f64,
     term: Option<String>,
-    status: i64,
-    featured: i64,
+    status: Option<String>,
+    featured: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -119,45 +113,6 @@ async fn require_admin(session: &Session, site: &Site) -> Result<AdminRow, Respo
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let row = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    match row {
-        Some(b) => (
-            b.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            b.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
-fn admin_nav(active: &str) -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: active == "dashboard" },
-        NavItem { label: "Users", href: "/admin/register-user", active: active == "users" },
-        NavItem { label: "Packages", href: "/admin/packages", active: active == "packages" },
-        NavItem { label: "Payment Log", href: "/admin/payment-log", active: active == "payments" },
-        NavItem { label: "Gateways", href: "/admin/gateways", active: active == "gateways" },
-        NavItem { label: "Gateway Plugins", href: "/admin/gateways/plugins", active: active == "plugins" },
-        NavItem { label: "Offline Gateways", href: "/admin/offline-gateways", active: active == "offline" },
-        NavItem { label: "Transactions", href: "/admin/transactions", active: active == "transactions" },
-        NavItem { label: "Coupons", href: "/admin/coupons", active: active == "coupons" },
-        NavItem { label: "Blogs", href: "/admin/blogs", active: active == "blogs" },
-        NavItem { label: "Pages", href: "/admin/pages", active: active == "pages" },
-        NavItem { label: "FAQs", href: "/admin/faqs", active: active == "faqs" },
-        NavItem { label: "Menu Builder", href: "/admin/menus", active: active == "menus" },
-        NavItem { label: "Site Settings", href: "/admin/basic-settings", active: active == "settings" },
-        NavItem { label: "Roles", href: "/admin/roles", active: active == "roles" },
-        NavItem { label: "Admins", href: "/admin/admins", active: active == "admins" },
-        NavItem { label: "Languages", href: "/admin/languages", active: active == "languages" },
-        NavItem { label: "Subscribers", href: "/admin/subscribers", active: active == "subscribers" },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ]
-}
-
 fn admin_display_name(a: &AdminRow) -> String {
     let full = format!(
         "{} {}",
@@ -185,7 +140,7 @@ pub async fn login_form(session: Session, site: Section<Site>) -> laravel::Resul
     if session.get::<i64>("admin_id").is_some() {
         return Ok(Redirect::to(&format!("{}/admin/dashboard", site.base_url())).into_response());
     }
-    let (brand, color) = brand_info().await;
+    let (brand, color, _rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let err = session.get::<String>("error").unwrap_or_default();
     let err_html = if err.is_empty() {
@@ -271,7 +226,7 @@ pub async fn dashboard(session: Session, site: Section<Site>) -> laravel::Result
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let users = db::query!("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwrap_or(0);
     let pkgs = db::query!("SELECT COUNT(*) FROM packages").scalar::<i64>().await?.unwrap_or(0);
     let active_memb = db::query!("SELECT COUNT(*) FROM memberships WHERE status = 1 AND expire_date >= CURDATE()")
@@ -334,12 +289,12 @@ pub async fn dashboard(session: Session, site: Section<Site>) -> laravel::Result
 </div>"#
     );
 
-    let nav = admin_nav("dashboard");
+    let nav = admin_nav("dashboard", rtl);
     Ok(render_panel(&PanelPage {
         title: "Admin Dashboard",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: session.get::<String>("success").as_deref(),
@@ -355,7 +310,7 @@ pub async fn users_list(session: Session, site: Section<Site>) -> laravel::Resul
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, username, email, first_name, last_name, status, email_verified FROM users ORDER BY id DESC LIMIT 200"
@@ -400,12 +355,12 @@ pub async fn users_list(session: Session, site: Section<Site>) -> laravel::Resul
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Name</th><th>Username</th><th>Email</th><th>Status</th><th>Email</th><th>Action</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = admin_nav("users");
+    let nav = admin_nav("users", rtl);
     Ok(render_panel(&PanelPage {
         title: "Registered Users",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
@@ -440,40 +395,56 @@ pub async fn packages_list(session: Session, site: Section<Site>) -> laravel::Re
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
+    let csrf = session.token();
     let rows = db::query!(
-        "SELECT id, title, CAST(price AS DOUBLE) AS price, term, status, featured FROM packages ORDER BY id DESC"
+        "SELECT id, title, CAST(price AS DOUBLE) AS price, term, CAST(status AS CHAR) AS status, CAST(featured AS CHAR) AS featured FROM packages ORDER BY id DESC"
     )
     .select_as::<AdminPkgRow>()
     .await?;
     let mut html = String::new();
     for p in &rows {
-        let st = if p.status == 1 { "<span class=\"badge badge-ok\">Active</span>" } else { "<span class=\"badge badge-err\">Inactive</span>" };
-        let ft = if p.featured == 1 { "Yes" } else { "No" };
+        let is_active = p.status.as_deref() == Some("1");
+        let is_feat = p.featured.as_deref() == Some("1");
+        let st = if is_active { "<span class=\"badge badge-ok\">Active</span>" } else { "<span class=\"badge badge-err\">Inactive</span>" };
+        let ft = if is_feat { "Yes" } else { "No" };
         html.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{:.2}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{:.2}</td><td>{}</td><td>{}</td><td>{}</td>\
+             <td><form method=\"post\" action=\"/admin/packages/{}/toggle\" style=\"display:inline\"><input type=\"hidden\" name=\"_token\" value=\"{}\"><button class=\"btn btn-outline\" type=\"submit\">Toggle</button></form> \
+             <form method=\"post\" action=\"/admin/packages/{}/delete\" style=\"display:inline\"><input type=\"hidden\" name=\"_token\" value=\"{}\"><button class=\"btn btn-outline\" type=\"submit\">Delete</button></form></td></tr>",
             p.id,
             esc(&p.title.clone().unwrap_or_default()),
             p.price,
             esc(&p.term.clone().unwrap_or_default()),
             ft,
             st,
+            p.id,
+            esc(&csrf),
+            p.id,
+            esc(&csrf),
         ));
     }
     let body = format!(
-        "<div class=\"card\"><table><thead><tr><th>#</th><th>Title</th><th>Price</th><th>Term</th><th>Featured</th><th>Status</th></tr></thead><tbody>{}</tbody></table></div>",
-        html
+        r#"<div class="card"><h3>Add Package</h3>
+<form method="post" action="/admin/packages/store"><input type="hidden" name="_token" value="{csrf}">
+<div class="form-grid">
+  <div class="field"><label>Title *</label><input name="title" required></div>
+  <div class="field"><label>Price</label><input type="number" step="0.01" name="price" value="0"></div>
+  <div class="field"><label>Term</label><select name="term"><option value="monthly">monthly</option><option value="yearly">yearly</option><option value="lifetime">lifetime</option></select></div>
+</div><button class="btn" type="submit">Create Package</button></form></div>
+<div class="card"><div class="table-wrap"><table><thead><tr><th>#</th><th>Title</th><th>Price</th><th>Term</th><th>Featured</th><th>Status</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div></div>"#,
+        csrf = esc(&csrf),
     );
-    let nav = admin_nav("packages");
+    let nav = admin_nav("packages", rtl);
     Ok(render_panel(&PanelPage {
         title: "Packages",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
-        csrf: &session.token(),
-        flash_success: None,
-        flash_error: None,
+        csrf: &csrf,
+        flash_success: session.get::<String>("success").as_deref(),
+        flash_error: session.get::<String>("error").as_deref(),
         nav: &nav,
         body: &body,
     }))
@@ -485,7 +456,7 @@ pub async fn payment_log(session: Session, site: Section<Site>) -> laravel::Resu
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let rows = db::query!(
         "SELECT m.id, u.username, p.title AS package_title, CAST(m.price AS DOUBLE) AS price, \
                 m.currency, m.payment_method, m.transaction_id, m.status, \
@@ -521,12 +492,12 @@ pub async fn payment_log(session: Session, site: Section<Site>) -> laravel::Resu
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Transaction</th><th>User</th><th>Package</th><th>Amount</th><th>Gateway</th><th>Status</th><th>Expires</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = admin_nav("payments");
+    let nav = admin_nav("payments", rtl);
     Ok(render_panel(&PanelPage {
         title: "Payment Log",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: None,
@@ -542,7 +513,7 @@ pub async fn gateways_list(session: Session, site: Section<Site>) -> laravel::Re
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let rows = db::query!("SELECT id, name, keyword, status FROM payment_gateways ORDER BY id ASC")
         .select_as::<AdminGatewayRow>()
         .await?;
@@ -561,12 +532,12 @@ pub async fn gateways_list(session: Session, site: Section<Site>) -> laravel::Re
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Name</th><th>Keyword</th><th>Status</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = admin_nav("gateways");
+    let nav = admin_nav("gateways", rtl);
     Ok(render_panel(&PanelPage {
         title: "Payment Gateways",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: None,
@@ -582,7 +553,7 @@ pub async fn coupons_list(session: Session, site: Section<Site>) -> laravel::Res
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let rows = db::query!(
         "SELECT id, name, code, type AS coupon_type, CAST(value AS DOUBLE) AS value, total_uses, maximum_uses_limit FROM coupons ORDER BY id DESC"
     )
@@ -608,12 +579,12 @@ pub async fn coupons_list(session: Session, site: Section<Site>) -> laravel::Res
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Name</th><th>Code</th><th>Type</th><th>Value</th><th>Uses</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = admin_nav("coupons");
+    let nav = admin_nav("coupons", rtl);
     Ok(render_panel(&PanelPage {
         title: "Coupons",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: None,
@@ -629,7 +600,7 @@ pub async fn languages_list(session: Session, site: Section<Site>) -> laravel::R
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let rows = db::query!("SELECT id, name, code, rtl, is_default FROM languages ORDER BY id ASC")
         .select_as::<AdminLangRow>()
         .await?;
@@ -648,12 +619,12 @@ pub async fn languages_list(session: Session, site: Section<Site>) -> laravel::R
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Name</th><th>Code</th><th>Direction</th><th>Default</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = admin_nav("languages");
+    let nav = admin_nav("languages", rtl);
     Ok(render_panel(&PanelPage {
         title: "Languages",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: None,
@@ -669,7 +640,7 @@ pub async fn subscribers_list(session: Session, site: Section<Site>) -> laravel:
         Ok(a) => a,
         Err(resp) => return Ok(resp),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let rows = db::query!("SELECT id, email FROM subscribers ORDER BY id DESC LIMIT 200")
         .select_as::<AdminSubRow>()
         .await?;
@@ -685,12 +656,12 @@ pub async fn subscribers_list(session: Session, site: Section<Site>) -> laravel:
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Email</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = admin_nav("subscribers");
+    let nav = admin_nav("subscribers", rtl);
     Ok(render_panel(&PanelPage {
         title: "Subscribers",
         brand: &brand,
         user_name: &admin_display_name(&admin),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: None,

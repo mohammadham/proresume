@@ -1,8 +1,10 @@
 pub mod captcha;
 pub mod helpers;
-pub mod mail;
-pub mod permissions;
 pub mod i18n;
+pub mod jalali;
+pub mod mail;
+pub mod migrations;
+pub mod permissions;
 pub mod rows;
 pub mod ssr;
 pub mod themes;

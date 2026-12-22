@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::config::site::Site;
 use crate::support::helpers;
 use crate::support::permissions;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct UserRow {
@@ -59,12 +59,6 @@ struct FollowUserRow {
     email: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
-}
-
 async fn require_user(session: &Session, site: &Site) -> Result<UserRow, Response> {
     let Some(uid) = session.get::<i64>("user_id") else {
         let target = format!("{}/login", site.base_url());
@@ -86,70 +80,6 @@ async fn require_user(session: &Session, site: &Site) -> Result<UserRow, Respons
             Err(Redirect::to(&target).into_response())
         }
     }
-}
-
-async fn panel_brand(session: &Session) -> (String, String, bool) {
-    let brand = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    let rtl = match session.get::<String>("lang") {
-        Some(code) => db::query!("SELECT rtl FROM languages WHERE code = {code} LIMIT 1")
-            .scalar::<i64>()
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(0) == 1,
-        None => db::query!("SELECT rtl FROM languages WHERE is_default = 1 LIMIT 1")
-            .scalar::<i64>()
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(0) == 1,
-    };
-    match brand {
-        Some(b) => (
-            b.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            b.base_color.unwrap_or_else(|| "007bff".to_string()),
-            rtl,
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string(), rtl),
-    }
-}
-
-fn user_nav(active: &str) -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: active == "dashboard" },
-        NavItem { label: "Edit Profile", href: "/user/profile", active: active == "profile" },
-        NavItem { label: "Site Settings", href: "/user/basic-settings", active: active == "settings" },
-        NavItem { label: "Themes (12+)", href: "/user/themes", active: active == "themes" },
-        NavItem { label: "SEO / GEO / AEO", href: "/user/seo", active: active == "seo" },
-        NavItem { label: "Skills", href: "/user/skills", active: active == "skills" },
-        NavItem { label: "Services", href: "/user/services", active: active == "services" },
-        NavItem { label: "Portfolios", href: "/user/portfolios", active: active == "portfolios" },
-        NavItem { label: "Experiences", href: "/user/job-experiences", active: active == "exp" },
-        NavItem { label: "Educations", href: "/user/educations", active: active == "edu" },
-        NavItem { label: "Achievements", href: "/user/achievements", active: active == "ach" },
-        NavItem { label: "Testimonials", href: "/user/testimonials", active: active == "testi" },
-        NavItem { label: "Blogs", href: "/user/blogs", active: active == "blogs" },
-        NavItem { label: "vCards", href: "/user/vcards", active: active == "vcards" },
-        NavItem { label: "CV Builder", href: "/user/cvs", active: active == "cvs" },
-        NavItem { label: "Social Links", href: "/user/socials", active: active == "socials" },
-        NavItem { label: "Appointments", href: "/user/appointments", active: active == "appointments" },
-        NavItem { label: "Payment Log", href: "/user/payment-log", active: active == "payments" },
-        NavItem { label: "Change Password", href: "/user/change-password", active: active == "password" },
-        NavItem { label: "Followers", href: "/user/follower-list", active: active == "followers" },
-        NavItem { label: "Following", href: "/user/following-list", active: active == "following" },
-        NavItem { label: "QR Codes", href: "/user/qr-code", active: false },
-        NavItem { label: "API Integration", href: "/user/api-integration", active: false },
-        NavItem { label: "Watermark & Enamad", href: "/user/watermark-enamad", active: false },
-        NavItem { label: "Custom Domain", href: "/user/domains", active: false },
-        NavItem { label: "Messages", href: "/user/messages", active: false },
-        NavItem { label: "Weekly Days", href: "/user/days", active: false },
-        NavItem { label: "Holidays", href: "/user/holidays", active: false },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ]
 }
 
 async fn count_user_items(uid: i64) -> (i64, i64, i64, i64, i64, i64, i64) {
@@ -270,7 +200,7 @@ pub async fn dashboard(session: Session, site: Section<Site>) -> laravel::Result
     let full_name = helpers::full_name(user.first_name.as_deref(), user.last_name.as_deref());
     let flash_ok = session.get::<String>("success");
     let flash_err = session.get::<String>("error");
-    let nav = user_nav("dashboard");
+    let nav = user_nav("dashboard", rtl);
     Ok(render_panel(&PanelPage {
         title: "Dashboard",
         brand: &brand,
@@ -331,7 +261,7 @@ pub async fn profile_form(session: Session, site: Section<Site>) -> laravel::Res
     let full_name = helpers::full_name(user.first_name.as_deref(), user.last_name.as_deref());
     let flash_ok = session.get::<String>("success");
     let flash_err = session.get::<String>("error");
-    let nav = user_nav("profile");
+    let nav = user_nav("profile", rtl);
     Ok(render_panel(&PanelPage {
         title: "Edit Profile",
         brand: &brand,
@@ -415,7 +345,7 @@ pub async fn password_form(session: Session, site: Section<Site>) -> laravel::Re
     let full_name = helpers::full_name(user.first_name.as_deref(), user.last_name.as_deref());
     let flash_ok = session.get::<String>("success");
     let flash_err = session.get::<String>("error");
-    let nav = user_nav("password");
+    let nav = user_nav("password", rtl);
     Ok(render_panel(&PanelPage {
         title: "Change Password",
         brand: &brand,
@@ -532,7 +462,7 @@ pub async fn payment_log(session: Session, site: Section<Site>) -> laravel::Resu
         html
     );
     let full_name = helpers::full_name(user.first_name.as_deref(), user.last_name.as_deref());
-    let nav = user_nav("payments");
+    let nav = user_nav("payments", rtl);
     Ok(render_panel(&PanelPage {
         title: "Payment Log",
         brand: &brand,
@@ -592,7 +522,7 @@ async fn render_follow_list(session: Session, site: Section<Site>, followers: bo
         html
     );
     let full_name = helpers::full_name(user.first_name.as_deref(), user.last_name.as_deref());
-    let nav = user_nav(if followers { "followers" } else { "following" });
+    let nav = user_nav(if followers { "followers" } else { "following" }, rtl);
     Ok(render_panel(&PanelPage {
         title: if followers { "Followers" } else { "Following" },
         brand: &brand,

@@ -1,5 +1,5 @@
-//! User Panel Visual Theme Picker (all 12 profile themes + light/dark)
-//! and validated image upload endpoint for user profile photos.
+//! User Panel Visual Theme Picker (20 profile themes across Iranian trending
+//! categories + Classic/General) and validated profile photo upload endpoint.
 
 use std::collections::HashMap;
 
@@ -10,8 +10,10 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
-use crate::support::themes::{normalize_theme_id, PROFILE_THEMES};
+use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
+use crate::support::themes::{
+    category_meta, normalize_theme_id, theme_preview_svg, PROFILE_THEMES, THEME_CATEGORIES,
+};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -19,12 +21,6 @@ struct SessionUserRow {
     first_name: Option<String>,
     last_name: Option<String>,
     username: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, Response> {
@@ -45,95 +41,147 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
-/// `GET /user/themes` — visual picker for all 12 themes + light/dark.
+/// `GET /user/themes` — categorized visual picker for all 20 profile themes.
 pub async fn themes_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
-    let current = db::query!("SELECT theme FROM user_basic_settings WHERE user_id = {uid} LIMIT 1")
-        .scalar::<String>()
-        .await?;
+    let current = db::query!(
+        "SELECT theme FROM user_basic_settings WHERE user_id = {uid} ORDER BY id DESC LIMIT 1"
+    )
+    .scalar::<String>()
+    .await?;
     let active_id = normalize_theme_id(current.as_deref());
+
+    let mut filter_tabs = format!(
+        "<button type=\"button\" class=\"btn\" data-cat-btn=\"all\" onclick=\"filterThemes('all', this)\">{}</button>",
+        if rtl { "همه قالب‌ها" } else { "All Themes" }
+    );
+    for cat in THEME_CATEGORIES {
+        let lbl = if rtl { cat.name_fa } else { cat.name_en };
+        filter_tabs.push_str(&format!(
+            "<button type=\"button\" class=\"btn btn-outline\" data-cat-btn=\"{slug}\" onclick=\"filterThemes('{slug}', this)\">{lbl}</button>",
+            slug = esc(cat.slug),
+            lbl = esc(lbl),
+        ));
+    }
 
     let mut cards = String::new();
     for t in PROFILE_THEMES {
         let is_active = t.id == active_id;
         let border = if is_active { "2px solid var(--base)" } else { "1px solid var(--border)" };
         let badge = if is_active {
-            "<span class=\"badge badge-ok\">Active</span>"
+            format!(
+                "<span class=\"badge badge-ok\">{}</span>",
+                if rtl { "فعال" } else { "Active" }
+            )
         } else {
-            ""
+            String::new()
         };
+        let cat = category_meta(t.category);
+        let cat_label = if rtl { cat.name_fa } else { cat.name_en };
+        let title = if rtl { t.name_fa } else { t.label };
+        let mode = match (t.is_dark, rtl) {
+            (true, true) => "تیره",
+            (false, true) => "روشن",
+            (true, false) => "Dark",
+            (false, false) => "Light",
+        };
+        let preview_svg = theme_preview_svg(t);
+        let preview_lbl = if rtl { "پیش‌نمایش" } else { "Sample" };
         cards.push_str(&format!(
-            r#"<label class="card" style="cursor:pointer;border:{border};display:flex;flex-direction:column;gap:8px;margin-bottom:0">
-  <img src="/assets/front/img/user/themes/{img}" alt="{label}" style="width:100%;height:140px;object-fit:cover;border-radius:8px;background:#e2e8f0">
+            r#"<label class="card theme-card" data-category="{cat_slug}" style="cursor:pointer;border:{border};display:flex;flex-direction:column;gap:8px;margin-bottom:0">
+  {preview_svg}
   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-    <span style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px">
-      <input type="radio" name="theme" value="{id}"{checked}> {label}
+    <span style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:13.5px">
+      <input type="radio" name="theme" value="{id}"{checked}> {title}
     </span>
     {badge}
   </div>
-  <small style="color:var(--muted)">Layout: {layout} · {mode}</small>
+  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between">
+    <span class="badge" style="background:#f1f5f9;color:#334155">{cat_label}</span>
+    <span style="font-size:12px;color:var(--muted)">{mode} · <a href="/preview/theme/{id}" target="_blank" style="color:var(--base);text-decoration:none;font-weight:600">{preview_lbl} ↗</a></span>
+  </div>
+  <small style="color:var(--muted);line-height:1.5">{desc}</small>
 </label>"#,
+            cat_slug = esc(t.category),
             border = border,
-            img = esc(t.preview_img),
-            label = esc(t.label),
+            preview_svg = preview_svg,
             id = esc(t.id),
             checked = if is_active { " checked" } else { "" },
+            title = esc(title),
             badge = badge,
-            layout = esc(t.layout_kind),
-            mode = if t.is_dark { "Dark" } else { "Light" },
+            cat_label = esc(cat_label),
+            mode = esc(mode),
+            preview_lbl = esc(preview_lbl),
+            desc = esc(t.description_fa),
         ));
     }
 
     let uname = u.username.clone().unwrap_or_default();
+    let active_lbl = if rtl { "قالب فعال فعلی:" } else { "Active Theme:" };
+    let preview_site_lbl = if rtl { "مشاهده سایت من" } else { "Preview My Site" };
+    let save_lbl = if rtl { "ذخیره قالب انتخاب‌شده" } else { "Save Active Theme" };
+    let hint = if rtl {
+        "از میان ۲۰ قالب استاندارد و تخصصی مشاغل ایرانی (پزشکی، زیبایی، مربیان، فنی، فروشگاهی و خدمات) انتخاب کنید."
+    } else {
+        "Choose from 20 themes including 6 Persian/RTL-ready trending Iranian industry layouts."
+    };
+
     let body = format!(
         r#"<div class="card" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
-  <div><strong>Active Theme:</strong> {active_id} — Choose from all 12 themes plus Light/Dark Classic.</div>
-  <a class="btn btn-outline" href="/{uname}" target="_blank">Preview My Site</a>
+  <div><strong>{active_lbl}</strong> <code>{active_id}</code> — {hint}</div>
+  <a class="btn btn-outline" href="/{uname}" target="_blank">{preview_site_lbl}</a>
+</div>
+<div class="card" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+  {filter_tabs}
 </div>
 <form method="post" action="/user/themes/update">
   <input type="hidden" name="_token" value="{csrf}">
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;margin-bottom:20px">
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:16px;margin-bottom:20px">
     {cards}
   </div>
-  <button class="btn" type="submit">Save Active Theme</button>
-</form>"#,
+  <button class="btn" type="submit">{save_lbl}</button>
+</form>
+<script>
+function filterThemes(cat, btn) {{
+  document.querySelectorAll('[data-cat-btn]').forEach(function(b) {{
+    b.className = b === btn ? 'btn' : 'btn btn-outline';
+  }});
+  document.querySelectorAll('.theme-card').forEach(function(c) {{
+    c.style.display = (cat === 'all' || c.getAttribute('data-category') === cat) ? 'flex' : 'none';
+  }});
+}}
+</script>"#,
+        active_lbl = esc(active_lbl),
         active_id = esc(active_id),
+        hint = esc(hint),
         uname = esc(&uname),
+        preview_site_lbl = esc(preview_site_lbl),
+        filter_tabs = filter_tabs,
         csrf = esc(&csrf),
         cards = cards,
+        save_lbl = esc(save_lbl),
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: false },
-        NavItem { label: "Themes (12+)", href: "/user/themes", active: true },
-        NavItem { label: "Site Settings", href: "/user/basic-settings", active: false },
-        NavItem { label: "vCards", href: "/user/vcards", active: false },
-        NavItem { label: "CV Builder", href: "/user/cvs", active: false },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ];
-    let display = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
+    let nav = user_nav("themes", rtl);
+    let display = format!(
+        "{} {}",
+        u.first_name.as_deref().unwrap_or(""),
+        u.last_name.as_deref().unwrap_or("")
+    );
+    let page_title = if rtl { "قالب‌های سایت شخصی" } else { "Microsite Themes" };
     Ok(render_panel(&PanelPage {
-        title: "Microsite Themes", brand: &brand, user_name: display.trim(), rtl: false,
-        base_color: &color, csrf: &csrf,
+        title: page_title,
+        brand: &brand,
+        user_name: display.trim(),
+        rtl,
+        base_color: &color,
+        csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
-        flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
+        flash_error: session.get::<String>("error").as_deref(),
+        nav: &nav,
+        body: &body,
     }))
 }
 

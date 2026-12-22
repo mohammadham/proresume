@@ -1,6 +1,6 @@
 use laravel::prelude::*;
 
-use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, seo, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_seo, user_themes};
+use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, appointments_front, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, seo, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_seo, user_themes};
 
 pub fn routes(route: &mut Router) {
     // ---------- SPA hosting (public front routes) ----------
@@ -46,8 +46,19 @@ pub fn routes(route: &mut Router) {
         route.get("/socials", user_crud::socials_index);
         route.post("/socials/store", user_crud::socials_store);
         route.post("/socials/{id}/delete", user_crud::socials_delete);
-        route.get("/appointments", user_crud::appointments_index);
-        route.post("/appointments/{id}/status", user_crud::appointments_status);
+        route.get("/appointments", user_appointments::appointments_index);
+        route.get("/appointments/export", user_appointments::appointments_export);
+        route.post("/appointments/{id}/status", user_appointments::appointments_status);
+        route.post("/appointments/{id}/payment", user_appointments::appointments_payment);
+        route.get("/time-slots", user_appointments::time_slots_index);
+        route.post("/time-slots/store", user_appointments::time_slots_store);
+        route.post("/time-slots/generate", user_appointments::time_slots_generate);
+        route.post("/time-slots/{id}/delete", user_appointments::time_slots_delete);
+        route.get("/appointment-settings", user_appointments::appointment_settings);
+        route.post("/appointment-settings/update", user_appointments::appointment_settings_update);
+        route.post("/appointment-settings/reset-serial", user_appointments::appointment_settings_reset_serial);
+        route.post("/appointment-categories/store", user_appointments::appointment_categories_store);
+        route.post("/appointment-categories/{id}/delete", user_appointments::appointment_categories_delete);
         route.get("/basic-settings", user_crud_more::settings_index);
         route.post("/basic-settings/update", user_crud_more::settings_update);
         route.get("/job-experiences", user_crud_more::exp_index);
@@ -67,9 +78,15 @@ pub fn routes(route: &mut Router) {
         route.post("/blogs/{id}/delete", user_crud_more::blogs_delete);
         route.get("/vcards", user_crud_more::vcards_index);
         route.post("/vcards/store", user_crud_more::vcards_store);
+        route.get("/vcards/{id}/edit", user_crud_more::vcards_edit);
+        route.post("/vcards/{id}/update", user_crud_more::vcards_update);
         route.post("/vcards/{id}/delete", user_crud_more::vcards_delete);
         route.get("/cvs", user_crud_more::cvs_index);
         route.post("/cvs/store", user_crud_more::cvs_store);
+        route.get("/cvs/{id}/edit", user_crud_more::cvs_edit);
+        route.post("/cvs/{id}/update", user_crud_more::cvs_update);
+        route.post("/cvs/{id}/sections/store", user_crud_more::cv_sections_store);
+        route.post("/cvs/{id}/sections/{sec_id}/delete", user_crud_more::cv_sections_delete);
         route.post("/cvs/{id}/delete", user_crud_more::cvs_delete);
         route.get("/domains", domains::user_domains_index);
         route.post("/domains/request", domains::user_domains_request);
@@ -229,7 +246,11 @@ pub fn routes(route: &mut Router) {
         .post("/enamad/verify/manual", misc::enamad_verify)
         .without_middleware::<laravel::http::middleware::PreventRequestForgery>();
 
-    // ---------- Shared site assets and language switch ----------
+    // ---------- Shared site assets, service worker, previews and language switch ----------
+    route.get("/sw.js", misc::service_worker_js);
+    route.get("/preview/theme/{id}", microsite::preview_theme);
+    route.get("/preview/vcard/{id}", microsite::preview_vcard);
+    route.get("/preview/cv/{id}", microsite::preview_cv);
     route.get("/changelanguage/{lang}", front_api::change_language);
     route.get("/robots.txt", seo::robots_txt);
     route.get("/sitemap.xml", seo::sitemap_xml);
@@ -264,8 +285,15 @@ pub fn routes(route: &mut Router) {
     });
 
     // ---------- Tenant microsites (must stay AFTER all static routes) ----------
+    route.get("/{username}/vcard/{id}/vcf", microsite::vcard_vcf);
     route.get("/{username}/vcard/{id}", microsite::vcard);
     route.get("/{username}/cv/{id}", microsite::cv);
+    route.get("/{username}/appointment", appointments_front::booking_page);
+    route.get("/{username}/appointment/slots", appointments_front::booking_slots);
+    route.post("/{username}/appointment/book", appointments_front::booking_submit);
+    route.get("/{username}/appointment/receipt/{code}", appointments_front::booking_receipt);
+    route.get("/{username}/appointment/track", appointments_front::booking_track);
+    route.post("/{username}/appointment/cancel", appointments_front::booking_cancel);
     route.get("/{username}/llms.txt", user_seo::microsite_llms_txt);
     route.get("/{username}/blogs", microsite::blogs);
     route.get("/{username}/services", extras::microsite_services);

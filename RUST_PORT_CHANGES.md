@@ -420,3 +420,23 @@
 - **تأیید داده‌های واقعی در `bootstrap`:** `menus=8`، `socials=7`، `langs=3`.
 - **تست مرورگر زنده:** نمایش کامل منوی هدر (۸ لینک اصلی + ۶ زیرمنو)، ۷ آیکون سوشال فوتر، جابه‌جایی SPA به `/pricing` بدون خطا، صفر خطای کنسول، وجود متا/OG/canonical/JSON-LD، و بدون اسکرول افقی در دسکتاپ (`1440px`) و موبایل (`390px`).
 - **نکات ظاهری باقی‌مانده از ممیزی مرورگر (بخش SPA):** منوی موبایل در `390px` بدون دکمه همبرگری جمع‌شونده است، هدر چسبان در اسکرول و صفحات داخلی می‌شکند، لینک‌های `http://example.com/` از داده تست دیتابیس هستند و لوگوی اینماد canary (`RESTORE-CANARY`) از سمت `trustseal.enamad.ir` خطای ۴۰۰ برمی‌گرداند.
+
+## ۴۲. ممیزی کامل مرورگر، قالب‌های جدید ایرانی، مدرن‌سازی vCard/CV و نوبت‌دهی سرتاسری (`appointments_front.rs`, `jalali.rs`, `migrations.rs`, `themes.rs`, `microsite.rs`, `Galleries.jsx`)
+- **رفع خطاهای اسکیما و مرورگر زنده (R1):**
+  - حذف ستون ناموجود `bio` از `user_cvs` و پشتیبانی هم‌زمان از ساختار JSON و متنی در `user_cv_sections`.
+  - مهاجرت خودکار و امن (`support/migrations.rs`) برای ایجاد جدول `user_contact_messages` و افزودن ستون‌های نوبت‌دهی، سرویس و تنظیمات (`phone`, `tracking_code`, `notes`, `service_name`, `duration_minutes`, `cancel_reason`, `clinic_address`, `booking_window_days`, ...).
+  - رفع تایپ `ENUM('0','1')` در `packages`؛ اتصال `transactions.gateway_id` به `payment_gateways`؛ اصلاح `processes.image` به‌جای `icon`؛ و تنظیم مقادیر پیش‌فرض در `user_services`، `job_experiences`، `user_achievements` و `user_testimonials`.
+  - رفع لینک ۴۰۴ تصاویر `theme6..12.png`، اصلاح لینک اشتباه `//${cv.url}` در `Galleries.jsx`، رفع اسکرول افقی موبایل `390px` در `modern.css` و افزودن مسیر `GET /sw.js`.
+  - یکپارچه‌سازی `panel_brand(&session)` و منوی RTL در کل پنل کاربر و پنل ادمین.
+  - جداسازی داده‌های میکروسایت بر اساس زبان پیش‌فرض مستأجر (`user_languages`)، پاک‌سازی تگ‌های HTML ویرایشگر (WYSIWYG) در بیوگرافی کارت ویزیت، و جایگزینی خودکار آواتار/دارایی محلی در صورت نبود فایل روی دیسک.
+- **قالب‌های مدرن و دسته‌بندی‌های ترند بازار ایران (R2):**
+  - تعریف ۷ دسته یکپارچه (`doctors`, `beauty`, `coaches`, `tech`, `commerce`, `services`, `general`).
+  - مدرن‌سازی ۱۰ قالب کارت ویزیت (`1..=10`) و ۲ قالب رزومه (`1..=2`) با پشتیبانی چاپ A4، خروجی `.vcf` و مودال QR/اشتراک‌گذاری.
+  - افزودن ۶ قالب پروفایل جدید (`dr-clinic`, `beauty-studio`, `coach-mentor`, `tech-bento`, `bio-shop`, `pro-services`)، ۶ کارت ویزیت جدید (`11..=16`)، ۶ قالب رزومه جدید (`3..=8`) و مسیرهای پیش‌نمایش زنده `/preview/theme/{id}`، `/preview/vcard/{id}` و `/preview/cv/{id}` (در مجموع ۴۴ پیش‌نمایش) به‌همراه فیلتر دسته‌بندی در پنل کاربر و SPA (`/api/front/*`, `Galleries.jsx`).
+- **ارتقای سرتاسری سامانه نوبت‌دهی (`نوبت دهی`) (R3):**
+  - مبدل دقیق شمسی/میلادی و اعتبارسنجی موبایل ایرانی بدون وابستگی اضافی (`support/jalali.rs`).
+  - صفحه رزرو عمومی `/{username}/appointment`، `/slots` (با احتساب `effective_cap` برای اسلات‌های قدیمی `max_booking=0`، تعطیلات، آخر هفته و ساعت تهران `+03:30`)، ثبت تراکنشی `FOR UPDATE` با قیمت سمت سرور و کُد پیگیری `PR-*`، رسید با محافظت حریم خصوصی (`/receipt/{code}`)، و پیگیری و لغو خودکار (`/track`, `/cancel`).
+  - داشبورد پیشرفته `/user/appointments` (فیلتر، خروجی CSV ایمن، وضعیت پرداخت/نوبت)، مدیریت بازه‌ها و تولید دسته‌ای بازه‌های زمانی (`/user/time-slots/generate`)، تنظیمات کلینیک/سالن و سرویس‌ها (`/user/appointment-settings`, `/user/appointment-categories`) و هم‌ترازی `/api/v1/appointment/*`.
+- **نتایج تایید و تست:**
+  - **`49 passed; 0 failed`** در `cargo test --lib` (شامل ۲ تست واحد جدید برای جایگزینی آواتار مفقود و پاک‌سازی HTML کارت ویزیت)، بیلد موفق `cargo build --release` و تطابق دقیق `SHA-256` فایل‌های `frontend/dist/` با `rust/public/react/` و `rust/frontend/dist/`.
+  - تایید بدون خطا در سرور زنده `http://127.0.0.1:8010` با مرورگر بی‌سر (`agent-browser`) روی دسکتاپ (`1280x800`) و موبایل (`390x844`) با سرریز افقی صفر (`scrollWidth <= innerWidth`) و بدون تصویر شکسته در پنل ادمین، پنل کاربر، ۴۴ پیش‌نمایش `/preview/*`، میکروسایت‌ها، کارت ویزیت، CV و جریان کامل نوبت‌دهی (`/slots` → `POST /book` → `/receipt/{code}` → `/track` → `POST /cancel`) به‌همراه پاک‌سازی کامل داده‌های تستی در MariaDB.

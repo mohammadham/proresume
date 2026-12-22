@@ -13,19 +13,13 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{admin_nav, esc, panel_brand, render_panel, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct AdminSessionRow {
     id: i64,
     username: Option<String>,
     status: i64,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -56,7 +50,7 @@ struct PartnerRow {
 struct ProcessRow {
     id: i64,
     title: Option<String>,
-    icon: Option<String>,
+    image: Option<String>,
     serial_number: i64,
 }
 
@@ -75,18 +69,6 @@ async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>().await.ok().flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
 async fn default_lang_id() -> i64 {
     db::query!("SELECT id FROM languages WHERE is_default = 1 LIMIT 1")
         .scalar::<i64>().await.ok().flatten().unwrap_or(0)
@@ -98,17 +80,6 @@ fn delete_btn(action: &str, csrf: &str) -> String {
         esc(action),
         esc(csrf),
     )
-}
-
-fn nav_for(active: &str) -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: false },
-        NavItem { label: "Features", href: "/admin/features", active: active == "features" },
-        NavItem { label: "Testimonials", href: "/admin/testimonials", active: active == "testimonials" },
-        NavItem { label: "Partners", href: "/admin/partners", active: active == "partners" },
-        NavItem { label: "Languages", href: "/admin/languages", active: active == "languages" },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ]
 }
 
 // ---------- Languages mutations ----------
@@ -141,7 +112,7 @@ pub async fn languages_default(session: Session, site: Section<Site>, Params(id)
 
 pub async fn features_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!("SELECT id, title, icon, serial_number FROM features ORDER BY serial_number ASC, id DESC")
         .select_as::<FeatureRow>().await?;
@@ -170,10 +141,10 @@ pub async fn features_index(session: Session, site: Section<Site>) -> laravel::R
 <div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Icon</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("features");
+    let nav = admin_nav("features", rtl);
     Ok(render_panel(&PanelPage {
         title: "Features", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))
@@ -208,7 +179,7 @@ pub async fn features_delete(session: Session, site: Section<Site>, Params(id): 
 
 pub async fn testimonials_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!("SELECT id, name, rank, serial_number FROM testimonials ORDER BY serial_number ASC, id DESC")
         .select_as::<TestimonialRow>().await?;
@@ -228,10 +199,10 @@ pub async fn testimonials_index(session: Session, site: Section<Site>) -> larave
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Name</th><th>Rank</th><th>Order</th><th>Action</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = nav_for("testimonials");
+    let nav = admin_nav("testimonials", rtl);
     Ok(render_panel(&PanelPage {
         title: "Testimonials", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))
@@ -248,7 +219,7 @@ pub async fn testimonials_delete(session: Session, site: Section<Site>, Params(i
 
 pub async fn partners_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!("SELECT id, image, url, serial_number FROM partners ORDER BY serial_number ASC, id DESC")
         .select_as::<PartnerRow>().await?;
@@ -268,10 +239,10 @@ pub async fn partners_index(session: Session, site: Section<Site>) -> laravel::R
         "<div class=\"card\"><table><thead><tr><th>#</th><th>Image</th><th>URL</th><th>Order</th><th>Action</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = nav_for("partners");
+    let nav = admin_nav("partners", rtl);
     Ok(render_panel(&PanelPage {
         title: "Partners", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))
@@ -288,9 +259,9 @@ pub async fn partners_delete(session: Session, site: Section<Site>, Params(id): 
 
 pub async fn processes_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
-    let rows = db::query!("SELECT id, title, icon, serial_number FROM processes ORDER BY serial_number ASC, id DESC")
+    let rows = db::query!("SELECT id, title, image, serial_number FROM processes ORDER BY serial_number ASC, id DESC")
         .select_as::<ProcessRow>().await?;
     let mut html = String::new();
     for r in &rows {
@@ -298,7 +269,7 @@ pub async fn processes_index(session: Session, site: Section<Site>) -> laravel::
             "<tr><td>{}</td><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
             r.id,
             esc(&r.title.clone().unwrap_or_default()),
-            esc(&r.icon.clone().unwrap_or_default()),
+            esc(&r.image.clone().unwrap_or_default()),
             r.serial_number,
             delete_btn(&format!("/admin/processes/{}/delete", r.id), &csrf),
         ));
@@ -309,16 +280,16 @@ pub async fn processes_index(session: Session, site: Section<Site>) -> laravel::
 <form method="post" action="/admin/processes/store"><input type="hidden" name="_token" value="{csrf}">
 <div class="form-grid">
   <div class="field"><label>Title *</label><input name="title" required></div>
-  <div class="field"><label>Icon Class</label><input name="icon" placeholder="fal fa-check"></div>
+  <div class="field"><label>Image / Icon</label><input name="image" placeholder="step-1.png"></div>
   <div class="field"><label>Order</label><input type="number" name="serial_number" value="1"></div>
 </div><button class="btn" type="submit">Add Step</button></form></div>
-<div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Icon</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
+<div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Image</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("processes");
+    let nav = admin_nav("processes", rtl);
     Ok(render_panel(&PanelPage {
         title: "Work Processes", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))
@@ -333,9 +304,13 @@ pub async fn processes_store(session: Session, site: Section<Site>, request: Req
         session.flash("error", "Title is required.");
         return Ok(Redirect::to("/admin/processes").into_response());
     }
-    let icon = f.get("icon").map(|s| s.trim()).unwrap_or("fal fa-check");
+    let image = f
+        .get("image")
+        .or_else(|| f.get("icon"))
+        .map(|s| s.trim())
+        .unwrap_or("");
     let serial: i64 = f.get("serial_number").and_then(|s| s.parse().ok()).unwrap_or(1);
-    db::query!("INSERT INTO processes (language_id, icon, title, serial_number) VALUES ({lid}, {icon}, {title}, {serial})")
+    db::query!("INSERT INTO processes (language_id, image, title, serial_number) VALUES ({lid}, {image}, {title}, {serial})")
         .insert().await?;
     session.flash("success", "Process step added.");
     Ok(Redirect::to("/admin/processes").into_response())

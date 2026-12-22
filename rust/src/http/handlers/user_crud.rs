@@ -16,19 +16,13 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
     id: i64,
     first_name: Option<String>,
     last_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -100,28 +94,6 @@ async fn default_user_lang(uid: i64) -> i64 {
         .unwrap_or(0)
 }
 
-async fn brand_info(session: &Session) -> (String, String, bool) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    let rtl = match session.get::<String>("lang") {
-        Some(code) => db::query!("SELECT rtl FROM languages WHERE code = {code} LIMIT 1")
-            .scalar::<i64>().await.ok().flatten().unwrap_or(0) == 1,
-        None => db::query!("SELECT rtl FROM languages WHERE is_default = 1 LIMIT 1")
-            .scalar::<i64>().await.ok().flatten().unwrap_or(0) == 1,
-    };
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-            rtl,
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string(), rtl),
-    }
-}
-
 fn user_name(u: &SessionUserRow) -> String {
     format!(
         "{} {}",
@@ -130,21 +102,6 @@ fn user_name(u: &SessionUserRow) -> String {
     )
     .trim()
     .to_string()
-}
-
-fn nav_for(active: &str) -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: active == "dashboard" },
-        NavItem { label: "Edit Profile", href: "/user/profile", active: active == "profile" },
-        NavItem { label: "Skills", href: "/user/skills", active: active == "skills" },
-        NavItem { label: "Services", href: "/user/services", active: active == "services" },
-        NavItem { label: "Portfolios", href: "/user/portfolios", active: active == "portfolios" },
-        NavItem { label: "Social Links", href: "/user/socials", active: active == "socials" },
-        NavItem { label: "Appointments", href: "/user/appointments", active: active == "appointments" },
-        NavItem { label: "Payment Log", href: "/user/payment-log", active: active == "payments" },
-        NavItem { label: "Change Password", href: "/user/change-password", active: active == "password" },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ]
 }
 
 fn slugify(raw: &str) -> String {
@@ -175,7 +132,7 @@ fn delete_btn(action: &str, csrf: &str) -> String {
 pub async fn skills_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color, rtl) = brand_info(&session).await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, title, percentage, color, serial_number FROM user_skills WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC"
@@ -203,7 +160,7 @@ pub async fn skills_index(session: Session, site: Section<Site>) -> laravel::Res
 <div class="card"><table><thead><tr><th>Title</th><th>Level</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("skills");
+    let nav = user_nav("skills", rtl);
     Ok(render_panel(&PanelPage {
         title: "Skills", brand: &brand, user_name: &user_name(&u), rtl, base_color: &color,
         csrf: &csrf, flash_success: session.get::<String>("success").as_deref(),
@@ -246,7 +203,7 @@ pub async fn skills_delete(session: Session, site: Section<Site>, Params(id): Pa
 pub async fn services_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color, rtl) = brand_info(&session).await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, name, serial_number FROM user_services WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC"
@@ -273,7 +230,7 @@ pub async fn services_index(session: Session, site: Section<Site>) -> laravel::R
 <div class="card"><table><thead><tr><th>Name</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("services");
+    let nav = user_nav("services", rtl);
     Ok(render_panel(&PanelPage {
         title: "Services", brand: &brand, user_name: &user_name(&u), rtl, base_color: &color,
         csrf: &csrf, flash_success: session.get::<String>("success").as_deref(),
@@ -295,8 +252,8 @@ pub async fn services_store(session: Session, site: Section<Site>, request: Requ
     let content = f.get("content").map(|s| s.trim()).unwrap_or("");
     let serial: i64 = f.get("serial_number").and_then(|s| s.parse().ok()).unwrap_or(1);
     db::query!(
-        "INSERT INTO user_services (user_id, lang_id, name, slug, content, serial_number, detail_page, featured, created_at, updated_at) \
-         VALUES ({uid}, {lid}, {name}, {slug}, {content}, {serial}, 1, 0, NOW(), NOW())"
+        "INSERT INTO user_services (user_id, lang_id, image, icon, name, slug, content, serial_number, detail_page, featured, created_at, updated_at) \
+         VALUES ({uid}, {lid}, '', '', {name}, {slug}, {content}, {serial}, 1, 0, NOW(), NOW())"
     ).insert().await?;
     session.flash("success", "Service added.");
     Ok(Redirect::to("/user/services").into_response())
@@ -315,7 +272,7 @@ pub async fn services_delete(session: Session, site: Section<Site>, Params(id): 
 pub async fn portfolios_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color, rtl) = brand_info(&session).await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, title, serial_number FROM user_portfolios WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC"
@@ -342,7 +299,7 @@ pub async fn portfolios_index(session: Session, site: Section<Site>) -> laravel:
 <div class="card"><table><thead><tr><th>Title</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("portfolios");
+    let nav = user_nav("portfolios", rtl);
     Ok(render_panel(&PanelPage {
         title: "Portfolios", brand: &brand, user_name: &user_name(&u), rtl, base_color: &color,
         csrf: &csrf, flash_success: session.get::<String>("success").as_deref(),
@@ -384,7 +341,7 @@ pub async fn portfolios_delete(session: Session, site: Section<Site>, Params(id)
 pub async fn socials_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color, rtl) = brand_info(&session).await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, icon, url, serial_number FROM user_socials WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC"
@@ -411,7 +368,7 @@ pub async fn socials_index(session: Session, site: Section<Site>) -> laravel::Re
 <div class="card"><table><thead><tr><th>Icon</th><th>URL</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("socials");
+    let nav = user_nav("socials", rtl);
     Ok(render_panel(&PanelPage {
         title: "Social Links", brand: &brand, user_name: &user_name(&u), rtl, base_color: &color,
         csrf: &csrf, flash_success: session.get::<String>("success").as_deref(),
@@ -451,11 +408,14 @@ pub async fn socials_delete(session: Session, site: Section<Site>, Params(id): P
 pub async fn appointments_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color, rtl) = brand_info(&session).await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
-        "SELECT id, name, email, phone, CAST(date AS CHAR) AS date, time, status \
-         FROM appointment_bookings WHERE user_id = {uid} ORDER BY id DESC LIMIT 100"
+        "SELECT ab.id, ab.name, ab.email, COALESCE(ab.phone, c.contact_number, '') AS phone, \
+                CAST(ab.date AS CHAR) AS date, ab.time, ab.status \
+         FROM appointment_bookings ab \
+         LEFT JOIN customers c ON c.id = ab.customer_id \
+         WHERE ab.user_id = {uid} ORDER BY ab.id DESC LIMIT 100"
     ).select_as::<AppointmentRow>().await?;
     let mut html = String::new();
     for r in &rows {
@@ -486,7 +446,7 @@ pub async fn appointments_index(session: Session, site: Section<Site>) -> larave
         "<div class=\"card\"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Slot</th><th>Status</th><th>Update</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = nav_for("appointments");
+    let nav = user_nav("appointments", rtl);
     Ok(render_panel(&PanelPage {
         title: "Appointments", brand: &brand, user_name: &user_name(&u), rtl, base_color: &color,
         csrf: &csrf, flash_success: session.get::<String>("success").as_deref(),

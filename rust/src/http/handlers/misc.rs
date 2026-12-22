@@ -377,3 +377,15 @@ pub async fn recaptcha_ok(language_id: i64, token: &str) -> laravel::Result<bool
     let secret = recaptcha_secret(language_id).await?;
     Ok(captcha::verify(&secret, token).await)
 }
+
+/// `GET /sw.js` — lightweight Service Worker stub so `enable-push.js` registers cleanly without 404s.
+pub async fn service_worker_js() -> Response {
+    (
+        [
+            (laravel::axum::http::header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (laravel::axum::http::header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        "self.addEventListener('fetch', function(){});",
+    )
+        .into_response()
+}

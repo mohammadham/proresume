@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -57,12 +57,6 @@ struct CityRow {
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
 struct WmEnamadRow {
     watermark_status: i64,
     watermark_text: Option<String>,
@@ -94,21 +88,6 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
 pub fn validate_app_type(raw: &str) -> bool {
     matches!(raw.trim(), "barber" | "doctor")
 }
@@ -123,22 +102,11 @@ fn generate_api_key() -> String {
     format!("pr_{}", laravel::str::random(40))
 }
 
-fn nav_for(active: &str) -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: false },
-        NavItem { label: "API Integration", href: "/user/api-integration", active: active == "api" },
-        NavItem { label: "Watermark & Enamad", href: "/user/watermark-enamad", active: active == "wm" },
-        NavItem { label: "Site Settings", href: "/user/basic-settings", active: false },
-        NavItem { label: "Appointments", href: "/user/appointments", active: false },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ]
-}
-
 /// `GET /user/api-integration`
 pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let integ = db::query!(
         "SELECT id, api_key, app_type, is_active FROM api_integrations WHERE user_id = {uid} LIMIT 1"
@@ -214,9 +182,9 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
         addr = esc(&u.address.unwrap_or_default()),
     );
     let uname = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
-    let nav = nav_for("api");
+    let nav = user_nav("api", rtl);
     Ok(render_panel(&PanelPage {
-        title: "API Integration", brand: &brand, user_name: uname.trim(), rtl: false,
+        title: "API Integration", brand: &brand, user_name: uname.trim(), rtl,
         base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
@@ -302,7 +270,7 @@ pub async fn cities(Params(province_id): Params<i64>) -> laravel::Result<Respons
 pub async fn wm_enamad_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let row = db::query!(
         "SELECT COALESCE(watermark_status, 0) AS watermark_status, watermark_text, watermark_url, \
@@ -357,9 +325,9 @@ pub async fn wm_enamad_index(session: Session, site: Section<Site>) -> laravel::
         ec = esc(&ec),
     );
     let uname = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
-    let nav = nav_for("wm");
+    let nav = user_nav("wm", rtl);
     Ok(render_panel(&PanelPage {
-        title: "Watermark & Enamad", brand: &brand, user_name: uname.trim(), rtl: false,
+        title: "Watermark & Enamad", brand: &brand, user_name: uname.trim(), rtl,
         base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,

@@ -10,6 +10,9 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::support::helpers;
+use crate::support::jalali::{
+    format_jalali_iso, normalize_digits, normalize_iran_mobile, parse_iso_date,
+};
 use crate::support::rows::*;
 
 #[derive(Debug, Serialize, db::FromRow)]
@@ -37,8 +40,22 @@ struct MaxBookingRow {
 }
 
 #[derive(Debug, Serialize, db::FromRow)]
-struct SerialRow {
-    serial_number: Option<String>,
+struct ApiTehranClockRow {
+    today: Option<String>,
+    now_mins: Option<i64>,
+}
+
+#[derive(Debug, Serialize, db::FromRow)]
+struct ApiSerialLockRow {
+    id: i64,
+    serial_reset: Option<String>,
+}
+
+#[derive(Debug, Serialize, db::FromRow)]
+struct ApiCategoryDetailRow {
+    name: Option<String>,
+    appointment_price: Option<f64>,
+    duration_minutes: i64,
 }
 
 #[laravel::query]
@@ -576,6 +593,66 @@ async fn provider_by_id(id: i64) -> laravel::Result<Option<ProviderRow>> {
     .await
 }
 
+fn api_effective_cap(max_booking: Option<i64>) -> i64 {
+    max_booking.filter(|&n| n > 0).unwrap_or(1)
+}
+
+fn api_parse_time_minutes(raw: &str) -> Option<u32> {
+    let norm = normalize_digits(raw).trim().to_uppercase();
+    if norm.is_empty() {
+        return None;
+    }
+    let is_pm = norm.ends_with("PM");
+    let is_am = norm.ends_with("AM");
+    let time_part = norm.trim_end_matches("PM").trim_end_matches("AM").trim();
+    let (h_str, m_str) = time_part.split_once(':')?;
+    let mut hour: u32 = h_str.trim().parse().ok()?;
+    let min: u32 = m_str.trim().parse().ok()?;
+    if min >= 60 {
+        return None;
+    }
+    if is_am || is_pm {
+        if hour == 0 || hour > 12 {
+            return None;
+        }
+        if is_am {
+            if hour == 12 {
+                hour = 0;
+            }
+        } else if hour != 12 {
+            hour += 12;
+        }
+    } else if hour >= 24 {
+        return None;
+    }
+    Some(hour * 60 + min)
+}
+
+fn api_generate_tracking_code() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let seed = laravel::str::random(12);
+    let mut out = String::from("PR-");
+    for b in seed.bytes().take(6) {
+        out.push(ALPHABET[(b as usize) % ALPHABET.len()] as char);
+    }
+    out
+}
+
+async fn api_tehran_now() -> laravel::Result<(String, u32)> {
+    let row = db::query!(
+        "SELECT DATE_FORMAT(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 210 MINUTE), '%Y-%m-%d') AS today, \
+                (HOUR(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 210 MINUTE)) * 60 + MINUTE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 210 MINUTE))) AS now_mins"
+    )
+    .select_one_as::<ApiTehranClockRow>()
+    .await?;
+    let today = row
+        .as_ref()
+        .and_then(|r| r.today.clone())
+        .unwrap_or_else(|| "2026-12-22".to_string());
+    let now_mins = row.and_then(|r| r.now_mins).unwrap_or(0).clamp(0, 1439) as u32;
+    Ok((today, now_mins))
+}
+
 pub async fn appointment_slots(
     Params(provider_id): Params<i64>,
     Query(query): Query<SlotsQuery>,
@@ -583,11 +660,11 @@ pub async fn appointment_slots(
     let Some(provider) = provider_by_id(provider_id).await? else {
         return Ok(provider_not_found(provider_id));
     };
-    let date = query.date.clone().unwrap_or_default().trim().to_string();
+    let date = normalize_digits(query.date.clone().unwrap_or_default().trim());
     let mut errors = Map::new();
     if date.is_empty() {
         push_error(&mut errors, "date", "The date field is required.");
-    } else if !is_ymd(&date) {
+    } else if !is_ymd(&date) || parse_iso_date(&date).is_none() {
         push_error(&mut errors, "date", "The date does not match the format Y-m-d.");
     }
     if !errors.is_empty() {
@@ -602,7 +679,55 @@ pub async fn appointment_slots(
             }),
         ));
     };
+
+    let jalali_date = format_jalali_iso(&date).unwrap_or_default();
+    let (today, now_mins) = api_tehran_now().await?;
+    if date < today {
+        return Ok(Json(json!({
+            "success": true,
+            "data": {
+                "provider": provider,
+                "date": date,
+                "jalali_date": jalali_date,
+                "day": day,
+                "is_holiday": false,
+                "is_weekend": false,
+                "slots": [],
+            }
+        }))
+        .into_response());
+    }
+
+    let is_holiday = db::query!(
+        "SELECT COUNT(*) FROM user_holidays WHERE user_id = {provider_id} AND date = {date}"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0) > 0;
     let day_lower = day.to_lowercase();
+    let is_weekend = db::query!(
+        "SELECT weekend FROM user_days WHERE user_id = {provider_id} AND LOWER(day) = {day_lower} LIMIT 1"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0) == 1;
+
+    if is_holiday || is_weekend {
+        return Ok(Json(json!({
+            "success": true,
+            "data": {
+                "provider": provider,
+                "date": date,
+                "jalali_date": jalali_date,
+                "day": day,
+                "is_holiday": is_holiday,
+                "is_weekend": is_weekend,
+                "slots": [],
+            }
+        }))
+        .into_response());
+    }
+
     let slots_rows = db::query!(
         "SELECT id, user_id, day, start, end, max_booking, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM user_time_slots WHERE user_id = {provider_id} AND LOWER(day) = {day_lower} ORDER BY start"
     )
@@ -619,27 +744,32 @@ pub async fn appointment_slots(
             *booked.entry(t).or_insert(0) += 1;
         }
     }
+    let is_today = date == today;
     let mut slots = Vec::new();
     for s in slots_rows {
         let start = s.start.clone().unwrap_or_default();
         let end = s.end.clone().unwrap_or_default();
         let label = format!("{} - {}", start, end);
         let taken = *booked.get(&label).unwrap_or(&0);
-        let available = match s.max_booking {
-            Some(n) if n != 0 => taken < n,
-            _ => taken == 0,
-        };
+        let cap = api_effective_cap(s.max_booking);
+        let remaining = (cap - taken).max(0);
+        let past_today = is_today
+            && api_parse_time_minutes(&start)
+                .map(|m| m <= now_mins)
+                .unwrap_or(false);
+        let available = remaining > 0 && !past_today;
         slots.push(json!({
             "id": s.id,
             "user_id": s.user_id,
             "day": s.day,
             "start": s.start,
             "end": s.end,
-            "max_booking": s.max_booking,
+            "max_booking": cap,
             "created_at": s.created_at,
             "updated_at": s.updated_at,
             "time": label,
             "booked_count": taken,
+            "remaining": remaining,
             "is_available": available,
         }));
     }
@@ -648,7 +778,10 @@ pub async fn appointment_slots(
         "data": {
             "provider": provider,
             "date": date,
+            "jalali_date": jalali_date,
             "day": day,
+            "is_holiday": false,
+            "is_weekend": false,
             "slots": slots,
         }
     }))
@@ -671,7 +804,7 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
     let input = request.parse::<ApiAppointmentInput>()?;
     let provider_raw = input.provider_id.clone().unwrap_or_default().trim().to_string();
     let category_raw = input.category_id.clone().unwrap_or_default().trim().to_string();
-    let booking_date = input.booking_date.clone().unwrap_or_default().trim().to_string();
+    let booking_date = normalize_digits(input.booking_date.clone().unwrap_or_default().trim());
     let slot_raw = input.time_slot_id.clone().unwrap_or_default().trim().to_string();
     let notes_raw = input.notes.clone().unwrap_or_default().trim().to_string();
     let notes: Option<String> = if notes_raw.is_empty() { None } else { Some(notes_raw) };
@@ -770,10 +903,21 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
     }
 
     let basic = db::query!(
-        "SELECT user_id, CAST(appointment_price AS DOUBLE) AS appointment_price, CAST(serial_reset AS CHAR) AS serial_reset FROM user_basic_settings WHERE user_id = {provider_id} LIMIT 1"
+        "SELECT user_id, CAST(appointment_price AS DOUBLE) AS appointment_price, CAST(serial_reset AS CHAR) AS serial_reset FROM user_basic_settings WHERE user_id = {provider_id} ORDER BY id DESC LIMIT 1"
     )
     .select_one_as::<BasicSettingUserRow>()
     .await?;
+
+    let (today, now_mins) = api_tehran_now().await?;
+    if booking_date < today {
+        return Ok(json_resp(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({
+                "message": "The booking date must not be in the past.",
+                "errors": {"booking_date": ["The booking date must not be in the past."]},
+            }),
+        ));
+    }
 
     let auth_id = auth_user.id;
     let customer = db::query!(
@@ -783,6 +927,7 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
     .await?;
 
     let mut slot_label: Option<String> = None;
+    let mut slot_start: Option<String> = None;
     if let Some(sid) = slot_id {
         let slot = db::query!(
             "SELECT id, user_id, day, start, end, max_booking, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM user_time_slots WHERE id = {sid} AND user_id = {provider_id} LIMIT 1"
@@ -795,9 +940,10 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
                 json!({"success": false, "message": "بازه زمانی انتخاب شده متعلق به این ارائه‌دهنده نیست"}),
             ));
         };
+        let s_start = slot.start.clone().unwrap_or_default();
         let label = format!(
             "{} - {}",
-            slot.start.clone().unwrap_or_default(),
+            s_start,
             slot.end.clone().unwrap_or_default()
         );
         let slot_day = slot.day.clone().unwrap_or_default().to_lowercase();
@@ -807,6 +953,16 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
                 json!({"success": false, "message": "بازه زمانی برای این روز هفته معتبر نیست"}),
             ));
         }
+        if booking_date == today
+            && api_parse_time_minutes(&s_start)
+                .map(|m| m <= now_mins)
+                .unwrap_or(false)
+        {
+            return Ok(json_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"success": false, "message": "زمان این بازه گذشته است"}),
+            ));
+        }
         let slot_time = label.clone();
         let taken = db::query!(
             "SELECT COUNT(*) FROM appointment_bookings WHERE user_id = {provider_id} AND date = {booking_date} AND time = {slot_time} AND status IN (1, 2, 3)"
@@ -814,16 +970,13 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
         .scalar::<i64>()
         .await?
         .unwrap_or(0);
-        let full = match slot.max_booking {
-            Some(n) if n != 0 => taken >= n,
-            _ => taken > 0,
-        };
-        if full {
+        if taken >= api_effective_cap(slot.max_booking) {
             return Ok(json_resp(
                 StatusCode::CONFLICT,
                 json!({"success": false, "message": "این بازه زمانی قبلاً رزرو شده است"}),
             ));
         }
+        slot_start = Some(s_start);
         slot_label = Some(label);
     }
 
@@ -831,14 +984,21 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
         .as_ref()
         .and_then(|b| b.appointment_price)
         .unwrap_or(0.0);
+    let mut service_name: Option<String> = None;
+    let mut duration_minutes: i64 = 30;
     if let Some(cid) = category_id {
         let cat = db::query!(
-            "SELECT CAST(appointment_price AS DOUBLE) AS appointment_price FROM categories WHERE id = {cid} AND user_id = {provider_id} LIMIT 1"
+            "SELECT name, CAST(appointment_price AS DOUBLE) AS appointment_price, COALESCE(duration_minutes, 30) AS duration_minutes \
+             FROM categories WHERE id = {cid} AND user_id = {provider_id} LIMIT 1"
         )
-        .select_one_as::<CategoryPriceRow>()
+        .select_one_as::<ApiCategoryDetailRow>()
         .await?;
         if let Some(cat) = cat {
-            price = cat.appointment_price.unwrap_or(0.0);
+            price = cat.appointment_price.unwrap_or(price);
+            service_name = cat.name;
+            if cat.duration_minutes > 0 {
+                duration_minutes = cat.duration_minutes;
+            }
         }
     }
 
@@ -862,16 +1022,6 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
         }
     };
 
-    let serial_row = db::query!(
-        "SELECT CAST(CONCAT('', LPAD(CAST(serial_reset AS UNSIGNED) + 1, 5, '0')) AS CHAR) AS serial_number FROM user_basic_settings WHERE user_id = {provider_id} LIMIT 1"
-    )
-    .select_one_as::<SerialRow>()
-    .await?;
-    let has_serial = serial_row.is_some();
-    let serial_number = serial_row
-        .and_then(|r| r.serial_number)
-        .unwrap_or_else(|| "00001".to_string());
-
     let full_name = helpers::full_name(auth_user.first_name.as_deref(), auth_user.last_name.as_deref());
     let appointment_name = if full_name.is_empty() {
         auth_user.email.clone()
@@ -879,20 +1029,60 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
         Some(full_name)
     };
     let user_email = auth_user.email.clone();
+    let user_phone = auth_user
+        .phone
+        .as_deref()
+        .and_then(normalize_iran_mobile)
+        .or_else(|| auth_user.phone.clone());
+    let weekday_low = weekday.to_lowercase();
+    let price_decimal = price.clamp(0.0, 999_999.99);
+    let total_amount_str = format!("{price:.2}");
 
-    // Lock the slot row and re-check availability inside one transaction, so
-    // two concurrent requests can not book the last place twice.
-    let appointment_id = db::transaction(async |tx| -> laravel::Result<Option<i64>> {
+    // Lock the slot row & settings row and re-check availability inside one
+    // transaction, so concurrent requests cannot book the last place twice
+    // or collide on serial_reset.
+    let booked = db::transaction(async |tx| -> laravel::Result<Option<(i64, String)>> {
+        let is_hol = db::query!(
+            tx,
+            "SELECT COUNT(*) FROM user_holidays WHERE user_id = {provider_id} AND date = {booking_date}"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0) > 0;
+        if is_hol {
+            return Ok(None);
+        }
+        let is_wknd = db::query!(
+            tx,
+            "SELECT weekend FROM user_days WHERE user_id = {provider_id} AND LOWER(day) = {weekday_low} LIMIT 1"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0) == 1;
+        if is_wknd {
+            return Ok(None);
+        }
+
         if let Some(sid) = slot_id {
             let locked = db::query!(
                 tx,
-                "SELECT max_booking FROM user_time_slots WHERE id = {sid} FOR UPDATE"
+                "SELECT max_booking FROM user_time_slots WHERE id = {sid} AND user_id = {provider_id} FOR UPDATE"
             )
             .select_one_as::<MaxBookingRow>()
             .await?;
             let Some(locked) = locked else {
                 return Ok(None);
             };
+            if booking_date == today {
+                if let Some(ref st) = slot_start {
+                    if api_parse_time_minutes(st)
+                        .map(|m| m <= now_mins)
+                        .unwrap_or(false)
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
             let slot_time = slot_label.clone().unwrap_or_default();
             let taken = db::query!(
                 tx,
@@ -901,33 +1091,62 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
             .scalar::<i64>()
             .await?
             .unwrap_or(0);
-            let full = match locked.max_booking {
-                Some(n) if n != 0 => taken >= n,
-                _ => taken > 0,
-            };
-            if full {
+            if taken >= api_effective_cap(locked.max_booking) {
                 return Ok(None);
             }
         }
-        let id = db::query!(
+
+        let bs_lock = db::query!(
             tx,
-            "INSERT INTO appointment_bookings (customer_id, user_id, serial_number, name, email, date, time, category_id, amount, total_amount, due_amount, details, currency, payment_method, status, payment_status, created_at, updated_at) VALUES ({customer_id}, {provider_id}, {serial_number}, {appointment_name}, {user_email}, {booking_date}, {slot_label}, {category_id}, 0, {price}, {price}, {notes}, NULL, 'api', 1, 1, NOW(), NOW())"
+            "SELECT id, CAST(serial_reset AS CHAR) AS serial_reset FROM user_basic_settings WHERE user_id = {provider_id} ORDER BY id DESC LIMIT 1 FOR UPDATE"
         )
-        .insert_returning_id()
-        .await?
-        .or_abort(500)?;
-        if has_serial {
+        .select_one_as::<ApiSerialLockRow>()
+        .await?;
+        let next_num = bs_lock
+            .as_ref()
+            .and_then(|r| r.serial_reset.as_deref())
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0)
+            + 1;
+        let serial_number = format!("{next_num:05}");
+        if let Some(lock_row) = bs_lock {
+            let bs_id = lock_row.id;
+            let next_str = next_num.to_string();
             db::query!(
                 tx,
-                "UPDATE user_basic_settings SET serial_reset = CAST(CAST(serial_reset AS UNSIGNED) + 1 AS CHAR) WHERE user_id = {provider_id}"
+                "UPDATE user_basic_settings SET serial_reset = {next_str} WHERE id = {bs_id}"
             )
             .update()
             .await?;
         }
-        Ok(Some(id))
+
+        let mut tracking_code = api_generate_tracking_code();
+        for _ in 0..5 {
+            let exists = db::query!(
+                tx,
+                "SELECT COUNT(*) FROM appointment_bookings WHERE tracking_code = {tracking_code}"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+            if exists == 0 {
+                break;
+            }
+            tracking_code = api_generate_tracking_code();
+        }
+        let notes2 = notes.clone();
+
+        let id = db::query!(
+            tx,
+            "INSERT INTO appointment_bookings (customer_id, user_id, serial_number, tracking_code, name, phone, email, date, time, category_id, service_name, duration_minutes, amount, total_amount, due_amount, details, notes, currency, payment_method, status, payment_status, created_at, updated_at) VALUES ({customer_id}, {provider_id}, {serial_number}, {tracking_code}, {appointment_name}, {user_phone}, {user_email}, {booking_date}, {slot_label}, {category_id}, {service_name}, {duration_minutes}, 0, {total_amount_str}, {price_decimal}, {notes}, {notes2}, NULL, 'api', 1, 1, NOW(), NOW())"
+        )
+        .insert_returning_id()
+        .await?
+        .or_abort(500)?;
+        Ok(Some((id, tracking_code)))
     })
     .await?;
-    let Some(appointment_id) = appointment_id else {
+    let Some((appointment_id, tracking_code)) = booked else {
         return Ok(json_resp(
             StatusCode::CONFLICT,
             json!({"success": false, "message": "این بازه زمانی قبلاً رزرو شده است"}),
@@ -939,13 +1158,20 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
     )
     .select_one_as::<AppointmentRow>()
     .await?;
+    let mut data = serde_json::to_value(&appointment).unwrap_or(Value::Null);
+    if let Value::Object(map) = &mut data {
+        map.insert("tracking_code".to_string(), json!(tracking_code));
+        map.insert("phone".to_string(), json!(user_phone));
+        map.insert("service_name".to_string(), json!(service_name));
+        map.insert("duration_minutes".to_string(), json!(duration_minutes));
+    }
 
     Ok(json_resp(
         StatusCode::CREATED,
         json!({
             "success": true,
             "message": "نوبت شما با موفقیت ثبت شد",
-            "data": appointment,
+            "data": data,
         }),
     ))
 }
@@ -1020,4 +1246,30 @@ pub async fn my_appointments(
     }
     let page_json = paginator(&request, data, page, per_page, total);
     Ok(Json(json!({"success": true, "data": page_json})).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_effective_cap_treats_zero_as_one() {
+        assert_eq!(api_effective_cap(None), 1);
+        assert_eq!(api_effective_cap(Some(0)), 1);
+        assert_eq!(api_effective_cap(Some(3)), 3);
+    }
+
+    #[test]
+    fn api_parse_time_handles_legacy_12h_and_24h() {
+        assert_eq!(api_parse_time_minutes("09:00"), Some(540));
+        assert_eq!(api_parse_time_minutes("03:30 PM"), Some(930));
+        assert_eq!(api_parse_time_minutes("12:00 AM"), Some(0));
+    }
+
+    #[test]
+    fn api_tracking_code_format_is_valid() {
+        let code = api_generate_tracking_code();
+        assert!(code.starts_with("PR-"));
+        assert_eq!(code.len(), 9);
+    }
 }

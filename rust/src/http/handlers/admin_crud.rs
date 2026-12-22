@@ -16,19 +16,13 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{admin_nav, esc, panel_brand, render_panel, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct AdminSessionRow {
     id: i64,
     username: Option<String>,
     status: i64,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -70,34 +64,6 @@ async fn default_lang_id() -> i64 {
         .scalar::<i64>().await.ok().flatten().unwrap_or(0)
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>().await.ok().flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
-fn nav_for(active: &str) -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: active == "dashboard" },
-        NavItem { label: "Users", href: "/admin/register-user", active: active == "users" },
-        NavItem { label: "Packages", href: "/admin/packages", active: active == "packages" },
-        NavItem { label: "Payment Log", href: "/admin/payment-log", active: active == "payments" },
-        NavItem { label: "Gateways", href: "/admin/gateways", active: active == "gateways" },
-        NavItem { label: "Coupons", href: "/admin/coupons", active: active == "coupons" },
-        NavItem { label: "Pages", href: "/admin/pages", active: active == "pages" },
-        NavItem { label: "FAQs", href: "/admin/faqs", active: active == "faqs" },
-        NavItem { label: "Languages", href: "/admin/languages", active: active == "languages" },
-        NavItem { label: "Subscribers", href: "/admin/subscribers", active: active == "subscribers" },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ]
-}
-
 fn delete_btn(action: &str, csrf: &str) -> String {
     format!(
         "<form method=\"post\" action=\"{}\" style=\"display:inline\"><input type=\"hidden\" name=\"_token\" value=\"{}\"><button class=\"btn btn-outline\" type=\"submit\">Delete</button></form>",
@@ -135,7 +101,7 @@ pub fn validate_coupon_input(code: &str, value: f64) -> Result<(), String> {
 
 pub async fn faqs_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!("SELECT id, question, serial_number FROM faqs ORDER BY serial_number ASC, id DESC LIMIT 200")
         .select_as::<FaqRow>().await?;
@@ -162,10 +128,10 @@ pub async fn faqs_index(session: Session, site: Section<Site>) -> laravel::Resul
 <div class="card"><table><thead><tr><th>#</th><th>Question</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("faqs");
+    let nav = admin_nav("faqs", rtl);
     Ok(render_panel(&PanelPage {
         title: "FAQs", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))
@@ -199,7 +165,7 @@ pub async fn faqs_delete(session: Session, site: Section<Site>, Params(id): Para
 
 pub async fn pages_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!("SELECT id, name, title, slug, status FROM pages ORDER BY id DESC LIMIT 100")
         .select_as::<PageRow>().await?;
@@ -230,10 +196,10 @@ pub async fn pages_index(session: Session, site: Section<Site>) -> laravel::Resu
 <div class="card"><table><thead><tr><th>#</th><th>Name</th><th>Title</th><th>URL</th><th>Status</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = nav_for("pages");
+    let nav = admin_nav("pages", rtl);
     Ok(render_panel(&PanelPage {
         title: "Pages", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))

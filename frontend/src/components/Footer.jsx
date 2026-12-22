@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api, absoluteUrl, csrfHeader, routeUrl } from '../api';
 import { toast } from '../utils';
 import { useBootstrap } from '../store-hooks';
@@ -151,10 +151,36 @@ function WatermarkBadge({ wm }) {
 }
 
 function EnamadSeal({ enamad }) {
-  const [hidden, setHidden] = useState(false);
-  if (hidden) return null;
-  const q = `id=${encodeURIComponent(enamad.site_id)}${enamad.code ? `&Code=${encodeURIComponent(enamad.code)}` : ''}`;
+  const siteId = String(enamad.site_id || '').trim();
+  const [status, setStatus] = useState('idle');
+
+  const q = `id=${encodeURIComponent(siteId)}${enamad.code ? `&Code=${encodeURIComponent(enamad.code)}` : ''}`;
   const logoQ = `${q}&type=${encodeURIComponent(enamad.logo_type || 'auto')}`;
+  const logoUrl = `https://trustseal.enamad.ir/logo.aspx?${logoQ}`;
+
+  useEffect(() => {
+    if (!siteId || siteId === 'RESTORE-CANARY') {
+      setStatus('err');
+      return undefined;
+    }
+    let cancelled = false;
+    const probe = new Image();
+    probe.referrerPolicy = 'origin';
+    probe.onload = () => {
+      if (!cancelled && probe.naturalWidth > 0) setStatus('ok');
+      else if (!cancelled) setStatus('err');
+    };
+    probe.onerror = () => {
+      if (!cancelled) setStatus('err');
+    };
+    probe.src = logoUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [siteId, logoUrl]);
+
+  if (status !== 'ok') return null;
+
   return (
     <a
       className="pr-enamad-box"
@@ -165,11 +191,9 @@ function EnamadSeal({ enamad }) {
       title="نماد اعتماد الکترونیک"
     >
       <img
-        src={`https://trustseal.enamad.ir/logo.aspx?${logoQ}`}
+        src={logoUrl}
         alt="نماد اعتماد الکترونیک"
-        loading="lazy"
         referrerPolicy="origin"
-        onError={() => setHidden(true)}
       />
       <span>نماد اعتماد الکترونیک</span>
     </a>

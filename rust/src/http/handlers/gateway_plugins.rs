@@ -18,7 +18,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, html_response, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{admin_nav, esc, html_response, panel_brand, render_panel, PanelPage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum GatewayCategory {
@@ -192,12 +192,6 @@ struct AdminSessionRow {
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
 struct TxRow {
     id: i64,
     gateway: Option<String>,
@@ -226,28 +220,13 @@ async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
 /// `GET /admin/gateways/plugins` — lists all pluggable gateways in the registry.
 pub async fn admin_plugins_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await {
         Ok(a) => a,
         Err(r) => return Ok(r),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let mut rows = String::new();
     for p in gateway_registry() {
         rows.push_str(&format!(
@@ -271,18 +250,12 @@ pub async fn admin_plugins_index(session: Session, site: Section<Site>) -> larav
          <tbody>{}</tbody></table></div></div>",
         rows
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: false },
-        NavItem { label: "Gateways", href: "/admin/gateways", active: false },
-        NavItem { label: "Gateway Plugins", href: "/admin/gateways/plugins", active: true },
-        NavItem { label: "Transactions", href: "/admin/transactions", active: false },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ];
+    let nav = admin_nav("plugins", rtl);
     Ok(render_panel(&PanelPage {
         title: "Payment Gateway Plugins",
         brand: &brand,
         user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &session.token(),
         flash_success: session.get::<String>("success").as_deref(),
@@ -298,11 +271,20 @@ pub async fn admin_transactions_index(session: Session, site: Section<Site>) -> 
         Ok(a) => a,
         Err(r) => return Ok(r),
     };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
-        "SELECT id, gateway, CAST(amount AS DOUBLE) AS amount, currency, status, tracking_code, CAST(created_at AS CHAR) AS created_at \
-         FROM transactions ORDER BY id DESC LIMIT 150"
+        "SELECT t.id, \
+                COALESCE(NULLIF(pg.keyword, ''), \
+                         CASE WHEN t.payload IS NOT NULL AND JSON_VALID(t.payload) \
+                              THEN NULLIF(JSON_UNQUOTE(JSON_EXTRACT(t.payload, '$.payment_method')), '') \
+                              ELSE NULL END, \
+                         CONCAT('#', t.gateway_id)) AS gateway, \
+                CAST(t.amount AS DOUBLE) AS amount, t.currency, t.status, t.tracking_code, \
+                CAST(t.created_at AS CHAR) AS created_at \
+         FROM transactions t \
+         LEFT JOIN payment_gateways pg ON pg.id = t.gateway_id \
+         ORDER BY t.id DESC LIMIT 150"
     )
     .select_as::<TxRow>()
     .await?;
@@ -318,7 +300,9 @@ pub async fn admin_transactions_index(session: Session, site: Section<Site>) -> 
             "pending" | "pending_review" => { total_pending += 1; "<span class=\"badge badge-warn\">pending</span>" }
             _ => { total_fail += 1; "<span class=\"badge badge-err\">failed</span>" }
         };
-        let action = if tx.gateway.as_deref() == Some("card_to_card") && st == "pending_review" {
+        let is_c2c = matches!(tx.gateway.as_deref(), Some("card_to_card" | "card-to-card" | "c2c"))
+            || tx.tracking_code.as_deref().map(|s| s.starts_with("C2C:")).unwrap_or(false);
+        let action = if is_c2c && st == "pending_review" {
             format!(
                 "<form method=\"post\" action=\"/admin/card-to-card/{}/decision\" style=\"display:inline\">\
                  <input type=\"hidden\" name=\"_token\" value=\"{}\">\
@@ -355,18 +339,12 @@ pub async fn admin_transactions_index(session: Session, site: Section<Site>) -> 
          <tbody>{}</tbody></table></div></div>",
         total_ok, total_pending, total_fail, html
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: false },
-        NavItem { label: "Gateway Plugins", href: "/admin/gateways/plugins", active: false },
-        NavItem { label: "Transactions", href: "/admin/transactions", active: true },
-        NavItem { label: "Payment Log", href: "/admin/payment-log", active: false },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ];
+    let nav = admin_nav("transactions", rtl);
     Ok(render_panel(&PanelPage {
         title: "Transactions & Payment Digest",
         brand: &brand,
         user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false,
+        rtl,
         base_color: &color,
         csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
@@ -391,8 +369,17 @@ pub async fn c2c_page(
     Params(tx_id): Params<i64>,
 ) -> laravel::Result<Response> {
     let tx = db::query!(
-        "SELECT id, gateway, CAST(amount AS DOUBLE) AS amount, currency, status, tracking_code, CAST(created_at AS CHAR) AS created_at \
-         FROM transactions WHERE id = {tx_id} AND gateway = 'card_to_card' LIMIT 1"
+        "SELECT t.id, \
+                COALESCE(NULLIF(pg.keyword, ''), CONCAT('#', t.gateway_id)) AS gateway, \
+                CAST(t.amount AS DOUBLE) AS amount, t.currency, t.status, t.tracking_code, \
+                CAST(t.created_at AS CHAR) AS created_at \
+         FROM transactions t \
+         LEFT JOIN payment_gateways pg ON pg.id = t.gateway_id \
+         WHERE t.id = {tx_id} \
+           AND (pg.keyword IN ('card_to_card', 'card-to-card', 'c2c') \
+                OR (t.payload IS NOT NULL AND JSON_VALID(t.payload) \
+                    AND JSON_UNQUOTE(JSON_EXTRACT(t.payload, '$.payment_method')) IN ('card_to_card', 'card-to-card', 'c2c'))) \
+         LIMIT 1"
     )
     .select_one_as::<TxRow>()
     .await?;
@@ -461,8 +448,13 @@ pub async fn c2c_submit(
     }
     let stored = format!("C2C:{}:{}", last4, tracking);
     db::query!(
-        "UPDATE transactions SET tracking_code = {stored}, status = 'pending_review', updated_at = NOW() \
-         WHERE id = {tx_id} AND gateway = 'card_to_card' AND status = 'pending'"
+        "UPDATE transactions t \
+         LEFT JOIN payment_gateways pg ON pg.id = t.gateway_id \
+         SET t.tracking_code = {stored}, t.status = 'pending_review', t.updated_at = NOW() \
+         WHERE t.id = {tx_id} AND t.status = 'pending' \
+           AND (pg.keyword IN ('card_to_card', 'card-to-card', 'c2c') \
+                OR (t.payload IS NOT NULL AND JSON_VALID(t.payload) \
+                    AND JSON_UNQUOTE(JSON_EXTRACT(t.payload, '$.payment_method')) IN ('card_to_card', 'card-to-card', 'c2c')))"
     )
     .update()
     .await?;
@@ -496,8 +488,14 @@ pub async fn admin_c2c_decision(
         "failed"
     };
     db::query!(
-        "UPDATE transactions SET status = {new_status}, updated_at = NOW() \
-         WHERE id = {id} AND gateway = 'card_to_card'"
+        "UPDATE transactions t \
+         LEFT JOIN payment_gateways pg ON pg.id = t.gateway_id \
+         SET t.status = {new_status}, t.updated_at = NOW() \
+         WHERE t.id = {id} \
+           AND (pg.keyword IN ('card_to_card', 'card-to-card', 'c2c') \
+                OR t.tracking_code LIKE 'C2C:%' \
+                OR (t.payload IS NOT NULL AND JSON_VALID(t.payload) \
+                    AND JSON_UNQUOTE(JSON_EXTRACT(t.payload, '$.payment_method')) IN ('card_to_card', 'card-to-card', 'c2c')))"
     )
     .update()
     .await?;
@@ -523,8 +521,14 @@ pub async fn balepay_success(
         return Ok(Redirect::to(&format!("{}/pricing", site.base_url())).into_response());
     }
     db::query!(
-        "UPDATE transactions SET status = 'success', tracking_code = {authority}, updated_at = NOW() \
-         WHERE gateway = 'balepay' AND authority = {authority} AND status = 'pending'"
+        "UPDATE transactions t \
+         LEFT JOIN payment_gateways pg ON pg.id = t.gateway_id \
+         SET t.status = 'success', t.tracking_code = {authority}, t.updated_at = NOW() \
+         WHERE (t.transaction_id = {authority} OR t.order_id = {authority}) \
+           AND t.status = 'pending' \
+           AND (pg.keyword = 'balepay' \
+                OR (t.payload IS NOT NULL AND JSON_VALID(t.payload) \
+                    AND JSON_UNQUOTE(JSON_EXTRACT(t.payload, '$.payment_method')) = 'balepay'))"
     )
     .update()
     .await?;
@@ -560,8 +564,13 @@ pub async fn nowpayments_ipn(request: Request) -> laravel::Result<Response> {
     };
     if let Ok(tx_id) = order_id.parse::<i64>() {
         db::query!(
-            "UPDATE transactions SET status = {mapped}, tracking_code = {payment_id}, updated_at = NOW() \
-             WHERE id = {tx_id} AND gateway = 'nowpayments' AND status = 'pending'"
+            "UPDATE transactions t \
+             LEFT JOIN payment_gateways pg ON pg.id = t.gateway_id \
+             SET t.status = {mapped}, t.tracking_code = {payment_id}, t.updated_at = NOW() \
+             WHERE t.id = {tx_id} AND t.status = 'pending' \
+               AND (pg.keyword = 'nowpayments' \
+                    OR (t.payload IS NOT NULL AND JSON_VALID(t.payload) \
+                        AND JSON_UNQUOTE(JSON_EXTRACT(t.payload, '$.payment_method')) = 'nowpayments'))"
         )
         .update()
         .await?;

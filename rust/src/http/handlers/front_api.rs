@@ -13,6 +13,7 @@ use crate::support::helpers;
 use crate::support::i18n;
 use crate::support::mail;
 use crate::support::rows::*;
+use crate::support::themes::{CV_TEMPLATES, PROFILE_THEMES, THEME_CATEGORIES, VCARD_TEMPLATES};
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -1317,6 +1318,20 @@ pub async fn faqs(session: Session) -> laravel::Result<Response> {
     Ok(Json(json!({"seo": seo, "faqs": faqs})).into_response())
 }
 
+fn categories_json() -> Vec<Value> {
+    THEME_CATEGORIES
+        .iter()
+        .map(|c| {
+            json!({
+                "slug": c.slug,
+                "name_fa": c.name_fa,
+                "name_en": c.name_en,
+                "description_fa": c.description_fa,
+            })
+        })
+        .collect()
+}
+
 pub async fn templates(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let st = load_settings(&session).await?;
     let lang_id = st.lang.id;
@@ -1337,11 +1352,29 @@ pub async fn templates(session: Session, site: Section<Site>) -> laravel::Result
             })
         })
         .collect();
+    let catalog: Vec<Value> = PROFILE_THEMES
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "category": t.category,
+                "title_fa": t.name_fa,
+                "title_en": t.label,
+                "description_fa": t.description_fa,
+                "is_dark": t.is_dark,
+                "accent_default": t.accent_default,
+                "preview_img": t.preview_img,
+                "preview_url": format!("/preview/theme/{}", t.id),
+            })
+        })
+        .collect();
     let seo = seo_for(lang_id).await?;
     Ok(Json(json!({
         "seo": seo,
         "templates_section": st.bs.templates_section,
         "templates": templates,
+        "categories": categories_json(),
+        "catalog": catalog,
     }))
     .into_response())
 }
@@ -1364,8 +1397,29 @@ pub async fn cv_templates(session: Session) -> laravel::Result<Response> {
             })
         })
         .collect();
+    let catalog: Vec<Value> = CV_TEMPLATES
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "category": c.category,
+                "title_fa": c.name_fa,
+                "title_en": c.label,
+                "description_fa": c.description_fa,
+                "is_dark": c.is_dark_sidebar,
+                "accent_default": c.accent_default,
+                "preview_url": format!("/preview/cv/{}", c.id),
+            })
+        })
+        .collect();
     let seo = seo_for(st.lang.id).await?;
-    Ok(Json(json!({"seo": seo, "cvs": cvs})).into_response())
+    Ok(Json(json!({
+        "seo": seo,
+        "cvs": cvs,
+        "categories": categories_json(),
+        "catalog": catalog,
+    }))
+    .into_response())
 }
 
 pub async fn vcards(session: Session) -> laravel::Result<Response> {
@@ -1386,8 +1440,29 @@ pub async fn vcards(session: Session) -> laravel::Result<Response> {
             })
         })
         .collect();
+    let catalog: Vec<Value> = VCARD_TEMPLATES
+        .iter()
+        .map(|v| {
+            json!({
+                "id": v.id,
+                "category": v.category,
+                "title_fa": v.name_fa,
+                "title_en": v.label,
+                "description_fa": v.description_fa,
+                "is_dark": v.is_dark,
+                "accent_default": v.accent_default,
+                "preview_url": format!("/preview/vcard/{}", v.id),
+            })
+        })
+        .collect();
     let seo = seo_for(st.lang.id).await?;
-    Ok(Json(json!({"seo": seo, "vcards": vcards})).into_response())
+    Ok(Json(json!({
+        "seo": seo,
+        "vcards": vcards,
+        "categories": categories_json(),
+        "catalog": catalog,
+    }))
+    .into_response())
 }
 
 #[laravel::query]

@@ -10,7 +10,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{admin_nav, esc, panel_brand, render_panel, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -25,12 +25,6 @@ struct AdminSessionRow {
     id: i64,
     username: Option<String>,
     status: i64,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -71,23 +65,11 @@ async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>().await.ok().flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
 /// `GET /user/qr-code`
 pub async fn user_qr_codes(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let rows = db::query!(
         "SELECT id, name, image, url FROM user_qr_codes WHERE user_id = {uid} ORDER BY id DESC"
     ).select_as::<QrRow>().await?;
@@ -114,14 +96,10 @@ pub async fn user_qr_codes(session: Session, site: Section<Site>) -> laravel::Re
         esc(&profile_url),
         html,
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: false },
-        NavItem { label: "QR Codes", href: "/user/qr-code", active: true },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ];
+    let nav = user_nav("qr", rtl);
     let uname = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
     Ok(render_panel(&PanelPage {
-        title: "QR Codes", brand: &brand, user_name: uname.trim(), rtl: false,
+        title: "QR Codes", brand: &brand, user_name: uname.trim(), rtl,
         base_color: &color, csrf: &session.token(),
         flash_success: None, flash_error: None, nav: &nav, body: &body,
     }))
@@ -137,7 +115,7 @@ pub async fn admin_cache_clear(session: Session, site: Section<Site>) -> laravel
 /// `GET /admin/push-notification`
 pub async fn admin_push_page(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let guests = db::query!("SELECT COUNT(*) FROM guests").scalar::<i64>().await?.unwrap_or(0);
     let subs = db::query!("SELECT COUNT(*) FROM push_subscriptions").scalar::<i64>().await?.unwrap_or(0);
     let body = format!(
@@ -148,15 +126,10 @@ pub async fn admin_push_page(session: Session, site: Section<Site>) -> laravel::
          <div class=\"card\"><p>Subscription intake (<code>POST /push</code>) is active. Web Push VAPID delivery worker can be attached to this subscriber list.</p></div>",
         guests, subs,
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: false },
-        NavItem { label: "Push Notification", href: "/admin/push-notification", active: true },
-        NavItem { label: "Clear Cache", href: "/admin/cache-clear", active: false },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ];
+    let nav = admin_nav("push", rtl);
     Ok(render_panel(&PanelPage {
         title: "Push Notification", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &session.token(),
+        rtl, base_color: &color, csrf: &session.token(),
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: None, nav: &nav, body: &body,
     }))

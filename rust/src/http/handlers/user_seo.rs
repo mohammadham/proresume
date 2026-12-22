@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use crate::config::site::Site;
 use crate::http::handlers::microsite::is_reserved_slug;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -27,12 +27,6 @@ struct SessionUserRow {
     username: Option<String>,
     first_name: Option<String>,
     last_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, db::FromRow)]
@@ -110,54 +104,6 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
             Err(Redirect::to(&format!("{}/login", site.base_url())).into_response())
         }
     }
-}
-
-async fn panel_brand(session: &Session) -> (String, String, bool) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>()
-        .await
-        .ok()
-        .flatten();
-    let rtl = match session.get::<String>("lang") {
-        Some(code) => db::query!("SELECT rtl FROM languages WHERE code = {code} LIMIT 1")
-            .scalar::<i64>()
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(0) == 1,
-        None => db::query!("SELECT rtl FROM languages WHERE is_default = 1 LIMIT 1")
-            .scalar::<i64>()
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(0) == 1,
-    };
-    match b {
-        Some(b) => (
-            b.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            b.base_color.unwrap_or_else(|| "0f766e".to_string()),
-            rtl,
-        ),
-        None => ("ProResume".to_string(), "0f766e".to_string(), rtl),
-    }
-}
-
-fn seo_nav() -> Vec<NavItem<'static>> {
-    vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: false },
-        NavItem { label: "Edit Profile", href: "/user/profile", active: false },
-        NavItem { label: "Site Settings", href: "/user/basic-settings", active: false },
-        NavItem { label: "Themes (12+)", href: "/user/themes", active: false },
-        NavItem { label: "SEO / GEO / AEO", href: "/user/seo", active: true },
-        NavItem { label: "Skills", href: "/user/skills", active: false },
-        NavItem { label: "Services", href: "/user/services", active: false },
-        NavItem { label: "Portfolios", href: "/user/portfolios", active: false },
-        NavItem { label: "Blogs", href: "/user/blogs", active: false },
-        NavItem { label: "vCards", href: "/user/vcards", active: false },
-        NavItem { label: "CV Builder", href: "/user/cvs", active: false },
-        NavItem { label: "Watermark & Enamad", href: "/user/watermark-enamad", active: false },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ]
 }
 
 pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
@@ -241,16 +187,22 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
         aeo = field_val(&row.testimonial_meta_description),
     );
 
+    let nav = user_nav("seo", rtl);
+    let display_name = format!(
+        "{} {}",
+        user.first_name.as_deref().unwrap_or(""),
+        user.last_name.as_deref().unwrap_or("")
+    );
     Ok(render_panel(&PanelPage {
-        title: "SEO / GEO / AEO",
+        title: if rtl { "سئو، GEO و پرسش‌های هوش مصنوعی" } else { "SEO / GEO / AEO" },
         brand: &brand,
-        user_name: &uname,
+        user_name: if display_name.trim().is_empty() { &uname } else { display_name.trim() },
         base_color: &accent,
         rtl,
         csrf: &csrf,
         flash_success: flash_ok.as_deref(),
         flash_error: flash_err.as_deref(),
-        nav: &seo_nav(),
+        nav: &nav,
         body: &body,
     }))
 }

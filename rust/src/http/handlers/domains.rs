@@ -9,7 +9,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, render_panel, NavItem, PanelPage};
+use crate::support::ssr::{admin_nav, esc, panel_brand, render_panel, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -23,12 +23,6 @@ struct AdminSessionRow {
     id: i64,
     username: Option<String>,
     status: i64,
-}
-
-#[derive(Debug, Clone, Serialize, db::FromRow)]
-struct BrandRow {
-    website_title: Option<String>,
-    base_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
@@ -78,18 +72,6 @@ async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow
     }
 }
 
-async fn brand_info() -> (String, String) {
-    let b = db::query!("SELECT website_title, base_color FROM basic_settings ORDER BY id ASC LIMIT 1")
-        .select_one_as::<BrandRow>().await.ok().flatten();
-    match b {
-        Some(r) => (
-            r.website_title.unwrap_or_else(|| "ProResume".to_string()),
-            r.base_color.unwrap_or_else(|| "007bff".to_string()),
-        ),
-        None => ("ProResume".to_string(), "007bff".to_string()),
-    }
-}
-
 pub fn normalize_domain(raw: &str) -> Option<String> {
     let cleaned = raw
         .trim()
@@ -117,7 +99,7 @@ fn domain_badge(status: i64) -> &'static str {
 pub async fn user_domains_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await { Ok(v) => v, Err(r) => return Ok(r) };
     let uid = u.id;
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, user_id, requested_domain, current_domain, status FROM user_custom_domains WHERE user_id = {uid} ORDER BY id DESC"
@@ -141,15 +123,10 @@ pub async fn user_domains_index(session: Session, site: Section<Site>) -> larave
 <div class="card"><table><thead><tr><th>Requested</th><th>Current</th><th>Status</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/user/dashboard", active: false },
-        NavItem { label: "Custom Domain", href: "/user/domains", active: true },
-        NavItem { label: "Site Settings", href: "/user/basic-settings", active: false },
-        NavItem { label: "Logout", href: "/user/logout", active: false },
-    ];
+    let nav = user_nav("domains", rtl);
     let uname = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
     Ok(render_panel(&PanelPage {
-        title: "Custom Domain", brand: &brand, user_name: uname.trim(), rtl: false,
+        title: "Custom Domain", brand: &brand, user_name: uname.trim(), rtl,
         base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
@@ -176,7 +153,7 @@ pub async fn user_domains_request(session: Session, site: Section<Site>, request
 /// `GET /admin/domains`
 pub async fn admin_domains_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!(
         "SELECT id, user_id, requested_domain, current_domain, status FROM user_custom_domains ORDER BY id DESC LIMIT 100"
@@ -198,15 +175,10 @@ pub async fn admin_domains_index(session: Session, site: Section<Site>) -> larav
         "<div class=\"card\"><table><thead><tr><th>#</th><th>User</th><th>Requested</th><th>Status</th><th>Action</th></tr></thead><tbody>{}</tbody></table></div>",
         html
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: false },
-        NavItem { label: "Domains", href: "/admin/domains", active: true },
-        NavItem { label: "Socials", href: "/admin/socials", active: false },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ];
+    let nav = admin_nav("domains", rtl);
     Ok(render_panel(&PanelPage {
         title: "Custom Domains", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))
@@ -236,7 +208,7 @@ pub async fn admin_domains_status(
 /// `GET /admin/socials`
 pub async fn admin_socials_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let admin = match require_admin(&session, &site).await { Ok(a) => a, Err(r) => return Ok(r) };
-    let (brand, color) = brand_info().await;
+    let (brand, color, rtl) = panel_brand(&session).await;
     let csrf = session.token();
     let rows = db::query!("SELECT id, icon, url, serial_number FROM socials ORDER BY serial_number ASC, id ASC")
         .select_as::<SocialRow>().await?;
@@ -261,15 +233,10 @@ pub async fn admin_socials_index(session: Session, site: Section<Site>) -> larav
 <div class="card"><table><thead><tr><th>#</th><th>Icon</th><th>URL</th><th>Order</th><th>Action</th></tr></thead><tbody>{html}</tbody></table></div>"#,
         csrf = esc(&csrf),
     );
-    let nav = vec![
-        NavItem { label: "Dashboard", href: "/admin/dashboard", active: false },
-        NavItem { label: "Domains", href: "/admin/domains", active: false },
-        NavItem { label: "Socials", href: "/admin/socials", active: true },
-        NavItem { label: "Logout", href: "/admin/logout", active: false },
-    ];
+    let nav = admin_nav("socials", rtl);
     Ok(render_panel(&PanelPage {
         title: "Social Links", brand: &brand, user_name: admin.username.as_deref().unwrap_or("Admin"),
-        rtl: false, base_color: &color, csrf: &csrf,
+        rtl, base_color: &color, csrf: &csrf,
         flash_success: session.get::<String>("success").as_deref(),
         flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
     }))

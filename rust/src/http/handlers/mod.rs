@@ -4,6 +4,7 @@ pub mod admin_crud_more;
 pub mod admin_panel;
 pub mod admin_roles;
 pub mod api_v1;
+pub mod appointments_front;
 pub mod assets;
 pub mod auth;
 pub mod checkout;
