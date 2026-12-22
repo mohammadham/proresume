@@ -1721,7 +1721,7 @@ html[dir="rtl"] .pr-newsletter-btn svg {
   text-align: start;
 }
 
-.pr-info-item > div {
+.pr-info-item > div:not(.pr-info-icon) {
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
