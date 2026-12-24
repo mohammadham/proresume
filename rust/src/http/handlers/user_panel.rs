@@ -190,10 +190,12 @@ pub async fn dashboard(session: Session, site: Section<Site>) -> laravel::Result
 </div>
 <div class="card">
   <h3>Recent Memberships</h3>
+  <div class="table-wrap">
   <table>
     <thead><tr><th>Transaction</th><th>Package</th><th>Amount</th><th>Method</th><th>Status</th><th>Expires</th></tr></thead>
     <tbody>{rows_html}</tbody>
   </table>
+  </div>
 </div>"#
     );
 

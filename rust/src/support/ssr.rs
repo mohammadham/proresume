@@ -261,7 +261,7 @@ th{{color:var(--muted);font-weight:600;background:#f8fafc}}
 .btn:active{{transform:scale(0.97)}}
 .btn-outline{{background:transparent;color:var(--text);border:1px solid var(--border)}}
 .btn-outline:hover{{background:#f8fafc}}
-.badge{{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600}}
+.badge{{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}}
 .badge-ok{{background:#dcfce7;color:#166534}}
 .badge-warn{{background:#fef9c3;color:#854d0e}}
 .badge-err{{background:#fee2e2;color:#991b1b}}

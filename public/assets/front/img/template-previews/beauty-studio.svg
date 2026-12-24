@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440" width="640" height="440">
+  <rect width="640" height="440" fill="#f8fafc"/>
+  <rect x="0" y="0" width="640" height="146" fill="#be185d"/>
+  <rect x="0" y="0" width="640" height="146" fill="url(#g)" opacity="0.22"/>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fff"/><stop offset="100%" stop-color="#000"/></linearGradient></defs>
+  <rect x="44" y="28" width="110" height="24" rx="12" fill="rgba(255,255,255,0.22)"/>
+  <text x="99" y="44" font-family="Tahoma, sans-serif" font-size="11" font-weight="700" fill="#fff" text-anchor="middle">سالن زیبایی</text>
+  <circle cx="556" cy="112" r="44" fill="#ffffff" stroke="#fff" stroke-width="4"/>
+  <circle cx="556" cy="104" r="14" fill="#be185d" opacity="0.75"/>
+  <path d="M530 138c6-16 46-16 52 0" fill="#be185d" opacity="0.45"/>
+  <text x="492" y="102" font-family="Tahoma, sans-serif" font-size="22" font-weight="700" fill="#fff" text-anchor="end">استودیو زیبایی لوکس</text>
+  <text x="492" y="126" font-family="Tahoma, sans-serif" font-size="13" fill="rgba(255,255,255,0.88)" text-anchor="end">منوی خدمات، گالری و رزرو وقت</text>
+  <rect x="36" y="176" width="180" height="110" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="52" y="196" width="84" height="10" rx="5" fill="#be185d" opacity="0.85"/>
+  <rect x="52" y="218" width="144" height="8" rx="4" fill="#64748b" opacity="0.35"/>
+  <rect x="52" y="236" width="122" height="8" rx="4" fill="#64748b" opacity="0.25"/>
+  <rect x="52" y="256" width="90" height="16" rx="8" fill="#be185d"/>
+  <rect x="230" y="176" width="180" height="110" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="246" y="196" width="96" height="10" rx="5" fill="#0f172a" opacity="0.7"/>
+  <rect x="246" y="218" width="146" height="8" rx="4" fill="#64748b" opacity="0.35"/>
+  <rect x="246" y="236" width="130" height="8" rx="4" fill="#64748b" opacity="0.25"/>
+  <rect x="246" y="256" width="76" height="16" rx="8" fill="#e2e8f0"/>
+  <rect x="424" y="176" width="180" height="110" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="440" y="196" width="88" height="10" rx="5" fill="#0f172a" opacity="0.7"/>
+  <rect x="440" y="218" width="140" height="8" rx="4" fill="#64748b" opacity="0.35"/>
+  <rect x="440" y="236" width="110" height="8" rx="4" fill="#64748b" opacity="0.25"/>
+  <rect x="440" y="256" width="104" height="16" rx="8" fill="#be185d" opacity="0.18"/>
+  <rect x="36" y="302" width="568" height="106" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="58" y="324" width="140" height="12" rx="6" fill="#0f172a" opacity="0.75"/>
+  <rect x="58" y="348" width="380" height="8" rx="4" fill="#64748b" opacity="0.3"/>
+  <rect x="58" y="366" width="320" height="8" rx="4" fill="#64748b" opacity="0.22"/>
+  <rect x="470" y="336" width="112" height="36" rx="18" fill="#be185d"/>
+  <text x="526" y="359" font-family="Tahoma, sans-serif" font-size="12" font-weight="700" fill="#fff" text-anchor="middle">رزرو وقت</text>
+</svg>

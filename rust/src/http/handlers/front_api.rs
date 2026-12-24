@@ -1408,6 +1408,7 @@ pub async fn cv_templates(session: Session) -> laravel::Result<Response> {
                 "description_fa": c.description_fa,
                 "is_dark": c.is_dark_sidebar,
                 "accent_default": c.accent_default,
+                "preview_img": if (3..=8).contains(&c.id) { Value::String(format!("cv-{}.svg", c.id)) } else { Value::Null },
                 "preview_url": format!("/preview/cv/{}", c.id),
             })
         })
@@ -1451,6 +1452,7 @@ pub async fn vcards(session: Session) -> laravel::Result<Response> {
                 "description_fa": v.description_fa,
                 "is_dark": v.is_dark,
                 "accent_default": v.accent_default,
+                "preview_img": if (11..=16).contains(&v.id) { Value::String(format!("vcard-{}.svg", v.id)) } else { Value::Null },
                 "preview_url": format!("/preview/vcard/{}", v.id),
             })
         })

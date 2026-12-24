@@ -87,19 +87,32 @@ function CatalogGrid({ catalog, categories, activeCat, isRtl, t, kind }) {
                   </span>
                 )}
               </div>
-              <div className="pr-mockup" aria-hidden="true">
-                <div className="pr-mockup-head" style={{ background: accent }}>
-                  <span className="pr-mockup-dot" />
-                </div>
-                <div className="pr-mockup-body">
-                  <div className="pr-mockup-line is-title" />
-                  <div className="pr-mockup-cards">
-                    <span />
-                    <span />
-                    <span />
+              {item.preview_img && /\.svg$/i.test(item.preview_img) ? (
+                <img
+                  src={absoluteUrl(
+                    kind === 'theme'
+                      ? `assets/front/img/template-previews/${item.preview_img}`
+                      : `assets/front/img/user/prevtemplate/${item.preview_img}`,
+                  )}
+                  alt={title}
+                  loading="lazy"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: 10 }}
+                />
+              ) : (
+                <div className="pr-mockup" aria-hidden="true">
+                  <div className="pr-mockup-head" style={{ background: accent }}>
+                    <span className="pr-mockup-dot" />
+                  </div>
+                  <div className="pr-mockup-body">
+                    <div className="pr-mockup-line is-title" />
+                    <div className="pr-mockup-cards">
+                      <span />
+                      <span />
+                      <span />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
             <div className="pr-catalog-info">
               <h4>{title}</h4>

@@ -440,3 +440,16 @@
 - **نتایج تایید و تست:**
   - **`49 passed; 0 failed`** در `cargo test --lib` (شامل ۲ تست واحد جدید برای جایگزینی آواتار مفقود و پاک‌سازی HTML کارت ویزیت)، بیلد موفق `cargo build --release` و تطابق دقیق `SHA-256` فایل‌های `frontend/dist/` با `rust/public/react/` و `rust/frontend/dist/`.
   - تایید بدون خطا در سرور زنده `http://127.0.0.1:8010` با مرورگر بی‌سر (`agent-browser`) روی دسکتاپ (`1280x800`) و موبایل (`390x844`) با سرریز افقی صفر (`scrollWidth <= innerWidth`) و بدون تصویر شکسته در پنل ادمین، پنل کاربر، ۴۴ پیش‌نمایش `/preview/*`، میکروسایت‌ها، کارت ویزیت، CV و جریان کامل نوبت‌دهی (`/slots` → `POST /book` → `/receipt/{code}` → `/track` → `POST /cancel`) به‌همراه پاک‌سازی کامل داده‌های تستی در MariaDB.
+
+## ۴۳. تصاویر پیش‌نمایش اختصاصی برای ۱۸ قالب جدید ایرانی و رفع یافته‌های E2E موبایل
+- **۱۸ تصویر پیش‌نمایش SVG سبک و فارسی/RTL-آماده (`public/assets/front/img/`):**
+  - ۶ تصویر قالب پروفایل تخصصی در `template-previews/`: `dr-clinic.svg`، `beauty-studio.svg`، `coach-mentor.svg`، `tech-bento.svg`، `bio-shop.svg`، `pro-services.svg`.
+  - ۶ تصویر کارت ویزیت جدید در `user/prevtemplate/`: `vcard-11.svg` تا `vcard-16.svg`.
+  - ۶ تصویر رزومه CV جدید در `user/prevtemplate/`: `cv-3.svg` تا `cv-8.svg`.
+- **اتصال به بک‌اند و گالری SPA:**
+  - `rust/src/support/themes.rs`: اتصال `preview_img` فقط به ۶ تم جدید ایرانی (بدون تغییر در `preview_img` تم‌های قدیمی).
+  - `rust/src/http/handlers/front_api.rs`: افزودن فیلد `preview_img` به کاتالوگ `vcards` (`11..=16`) و `cv-templates` (`3..=8`).
+  - `frontend/src/pages/Galleries.jsx`: رندر مستقیم `<img loading="lazy">` برای پیش‌نمایش‌های SVG در گالری با fallback به wireframe قبلی.
+- **اصلاحات تست E2E زنده (`admin` 20/20 و `user` 25/25):**
+  - `rust/src/http/handlers/admin_panel.rs` و `rust/src/http/handlers/user_panel.rs`: قرار دادن جدول `Recent Memberships` داخل `<div class="table-wrap">` برای حذف کامل سرریز افقی موبایل (`390×844`).
+  - `rust/src/support/ssr.rs`: افزودن `white-space:nowrap` به `.badge` تا برچسب‌های `Auto Verify` / `Manual Review` دوخطی نشوند.

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440" width="640" height="440">
+  <rect width="640" height="440" fill="#e2e8f0"/>
+  <rect x="130" y="20" width="380" height="400" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+  <rect x="392" y="20" width="118" height="400" rx="0" fill="#4338ca"/>
+  <circle cx="451" cy="76" r="26" fill="rgba(255,255,255,0.22)"/>
+  <rect x="410" y="118" width="82" height="8" rx="4" fill="#fff" opacity="0.85"/>
+  <rect x="416" y="136" width="70" height="6" rx="3" fill="#fff" opacity="0.5"/>
+  <rect x="408" y="168" width="86" height="6" rx="3" fill="#fff" opacity="0.4"/>
+  <rect x="408" y="184" width="72" height="6" rx="3" fill="#fff" opacity="0.35"/>
+  <rect x="408" y="200" width="80" height="6" rx="3" fill="#fff" opacity="0.35"/>
+  <text x="366" y="64" font-family="Tahoma, sans-serif" font-size="18" font-weight="700" fill="#0f172a" text-anchor="end">رزومه کوچ و مشاور</text>
+  <text x="366" y="86" font-family="Tahoma, sans-serif" font-size="11" fill="#4338ca" font-weight="700" text-anchor="end">Coach CV</text>
+  <rect x="158" y="106" width="208" height="2" fill="#4338ca"/>
+  <rect x="158" y="128" width="208" height="8" rx="4" fill="#cbd5e1"/>
+  <rect x="190" y="146" width="176" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="240" y="176" width="126" height="10" rx="5" fill="#0f172a" opacity="0.75"/>
+  <rect x="158" y="198" width="208" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="178" y="216" width="188" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="158" y="234" width="208" height="8" rx="4" fill="#e2e8f0"/>
+  <rect x="240" y="266" width="126" height="10" rx="5" fill="#0f172a" opacity="0.75"/>
+  <rect x="158" y="290" width="98" height="22" rx="6" fill="#4338ca" opacity="0.16"/>
+  <rect x="268" y="290" width="98" height="22" rx="6" fill="#4338ca" opacity="0.16"/>
+  <rect x="158" y="324" width="98" height="22" rx="6" fill="#4338ca" opacity="0.16"/>
+  <rect x="268" y="324" width="98" height="22" rx="6" fill="#4338ca" opacity="0.16"/>
+  <rect x="158" y="370" width="208" height="28" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="262" y="388" font-family="Tahoma, sans-serif" font-size="10" fill="#64748b" text-anchor="middle">A4 Print-Ready · RTL</text>
+</svg>
