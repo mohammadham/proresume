@@ -1,6 +1,7 @@
 let current = null;
 let currentTranslations = {};
 let currentBase = '';
+let currentSeo = null;
 
 export function setBootstrap(data, base) {
   current = data;
@@ -10,6 +11,14 @@ export function setBootstrap(data, base) {
 
 export function getBootstrap() {
   return current;
+}
+
+export function setSeo(seo) {
+  currentSeo = seo || null;
+}
+
+export function getSeo() {
+  return currentSeo;
 }
 
 export function bt(key) {

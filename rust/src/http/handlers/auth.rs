@@ -159,17 +159,14 @@ pub async fn send_reset_link(
     }
 
     let (lid, lang) = current_lang(&session).await;
+    let generic_msg = trans(&lang, "We have emailed your password reset link!");
     let user = db::query!("SELECT id, email FROM users WHERE email = {email} LIMIT 1")
         .select_one_as::<ResetUserRow>()
         .await?;
-    let Some(_user) = user else {
-        let mut errors = Map::new();
-        errors.insert(
-            "email".into(),
-            json!([trans(&lang, "We can't find a user with that email address.")]),
-        );
-        return Ok(validation_422(errors));
-    };
+    if user.is_none() {
+        session.flash("success", generic_msg.clone());
+        return Ok(Json(json!({ "ok": true, "message": generic_msg })).into_response());
+    }
 
     let plain_token = laravel::str::random(60);
     let token_hash = laravel::hash::make(&plain_token).await?;
@@ -192,17 +189,10 @@ pub async fn send_reset_link(
     let title = website_title(lid).await;
     if let Err(err) = mail::send_password_reset_email(lid, &email, &reset_url, &title).await {
         tracing::warn!(error = %err, email = %email, "password reset email failed");
-        let mut errors = Map::new();
-        errors.insert(
-            "email".into(),
-            json!(["Could not send password reset email. Please try again later."]),
-        );
-        return Ok(validation_422(errors));
     }
 
-    let msg = trans(&lang, "We have emailed your password reset link!");
-    session.flash("success", msg.clone());
-    Ok(Json(json!({ "ok": true, "message": msg })).into_response())
+    session.flash("success", generic_msg.clone());
+    Ok(Json(json!({ "ok": true, "message": generic_msg })).into_response())
 }
 
 /// `POST /password/reset` — mirror of `User\Auth\ResetPasswordController@reset`.
@@ -261,7 +251,7 @@ pub async fn reset_password(
 
     let new_hash = laravel::hash::make(&password).await?;
     db::query!(
-        "UPDATE users SET password = {new_hash}, login_attempts = 0, login_attempt_time = NULL, status = 1, updated_at = NOW() WHERE email = {email}"
+        "UPDATE users SET password = {new_hash}, locked_until = NULL, login_attempts = 0, login_attempt_time = NULL, updated_at = NOW() WHERE email = {email}"
     )
     .update()
     .await?;

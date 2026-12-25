@@ -406,6 +406,47 @@ pub struct ApiIntegrationRow {
     pub updated_at: Option<String>,
 }
 
+/// Public-safe representation of `api_integrations` omitting `api_key`.
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+pub struct PublicApiIntegrationRow {
+    pub id: i64,
+    pub user_id: Option<i64>,
+    pub is_active: i64,
+    pub app_type: Option<String>,
+    pub settings: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Public-safe provider projection omitting `verification_link`, `login_attempts`,
+/// `login_attempt_time`, and private PII (`email`, `phone`).
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+pub struct PublicProviderRow {
+    pub id: i64,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub photo: Option<String>,
+    pub username: Option<String>,
+    pub service_type: Option<String>,
+    pub specialty: Option<String>,
+    pub city: Option<String>,
+    pub district: Option<String>,
+    pub lat: Option<String>,
+    pub lng: Option<String>,
+    pub state: Option<String>,
+    pub address: Option<String>,
+    pub country: Option<String>,
+    pub zip_code: Option<String>,
+    pub featured: i64,
+    pub preview_template: i64,
+    pub template_img: Option<String>,
+    pub template_serial_number: i64,
+    pub feature_time: Option<String>,
+    pub online_status: i64,
+    pub subdomain_status: i64,
+    pub template_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 pub struct AuthUserRow {
     pub id: i64,

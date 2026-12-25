@@ -134,25 +134,49 @@ pub async fn contact_web(
 // Email verification link (User\Auth\RegisterController@token)
 // ---------------------------------------------------------------------------
 
-async fn verify_with_mode(mode: &str, token: &str, session: Session, site: &Site) -> laravel::Result<Response> {
-    let user_id: Option<i64> = db::query!(
-        "SELECT id FROM users WHERE verification_link = {token} LIMIT 1"
-    )
-    .scalar::<i64>()
-    .await?;
-    let Some(uid) = user_id else {
-        return Ok(Redirect::to(format!("{}/login", site.base_url())).into_response());
-    };
-    db::query!("UPDATE users SET email_verified = 1, updated_at = NOW() WHERE id = {uid}")
-        .update()
-        .await?;
-    if mode == "online" {
-        session.regenerate()?;
-        session.put("user_id", uid);
-        session.flash("success", "Email Verified Successfully");
-        return Ok(Redirect::to(format!("{}/", site.base_url())).into_response());
+fn is_valid_verification_token(token: &str) -> bool {
+    let t = token.trim();
+    !t.is_empty() && t.len() <= 255 && !t.chars().any(|c| c.is_whitespace() || c.is_ascii_control())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum VerifyOutcome {
+    VerifiedRedirectLogin,
+    InvalidOrExpiredRedirectLogin,
+}
+
+fn evaluate_verification_update(token: &str, affected_rows: u64) -> VerifyOutcome {
+    if is_valid_verification_token(token) && affected_rows == 1 {
+        VerifyOutcome::VerifiedRedirectLogin
+    } else {
+        VerifyOutcome::InvalidOrExpiredRedirectLogin
     }
-    session.flash("success", "Email Verified Successfully");
+}
+
+async fn verify_with_mode(_mode: &str, token: &str, session: Session, site: &Site) -> laravel::Result<Response> {
+    let tok = token.trim().to_string();
+    let affected = if is_valid_verification_token(&tok) {
+        db::query!(
+            "UPDATE users \
+             SET email_verified = 1, verification_link = NULL, verification_expires_at = NULL, updated_at = NOW() \
+             WHERE verification_link = {tok} \
+               AND email_verified = 0 \
+               AND (verification_expires_at IS NULL OR verification_expires_at > NOW())"
+        )
+        .update()
+        .await?
+    } else {
+        0
+    };
+
+    match evaluate_verification_update(&tok, affected) {
+        VerifyOutcome::VerifiedRedirectLogin => {
+            session.flash("success", "Email Verified Successfully");
+        }
+        VerifyOutcome::InvalidOrExpiredRedirectLogin => {
+            session.flash("error", "Invalid or expired verification link.");
+        }
+    }
     Ok(Redirect::to(format!("{}/login", site.base_url())).into_response())
 }
 
@@ -252,15 +276,35 @@ pub async fn enamad_logo() -> laravel::Result<Response> {
     .into_response())
 }
 
+async fn require_active_admin(session: &Session) -> bool {
+    let Some(aid) = session.get::<i64>("admin_id") else {
+        return false;
+    };
+    let status = db::query!("SELECT status FROM admins WHERE id = {aid} LIMIT 1")
+        .scalar::<i64>()
+        .await
+        .ok()
+        .flatten();
+    if status == Some(1) {
+        true
+    } else {
+        session.forget("admin_id");
+        false
+    }
+}
+
 pub async fn enamad_verify(
+    session: Session,
     site: Section<Site>,
-    request: Request,
 ) -> laravel::Result<Response> {
     let fail = |status: StatusCode, message: String| -> Response {
         Json(json!({"success": false, "message": message}))
             .into_response()
             .with_status(status)
     };
+    if !require_active_admin(&session).await {
+        return Ok(fail(StatusCode::FORBIDDEN, "Unauthorized".to_string()));
+    }
     let row = enamad_row().await?;
     let Some(bs) = row else {
         return Ok(fail(
@@ -277,10 +321,7 @@ pub async fn enamad_verify(
             "اطلاعات ایناماد تنظیم نشده است.".to_string(),
         ));
     };
-    let domain = request
-        .header("host")
-        .map(|h| h.split(':').next().unwrap_or(h).to_string())
-        .unwrap_or_else(|| site.website_host.clone());
+    let domain = site.safe_host();
 
     let base = std::env::var("ENAMAD_API_URL").unwrap_or_else(|_| "https://api.enamad.ir/v1".to_string());
     let verify_url = format!("{}/verify", base.trim_end_matches('/'));
@@ -388,4 +429,49 @@ pub async fn service_worker_js() -> Response {
         "self.addEventListener('fetch', function(){});",
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_with_mode_single_use_and_token_validation() {
+        // First use updates 1 row -> verified, redirects to /login
+        assert_eq!(
+            evaluate_verification_update("abc123tokenxyz", 1),
+            VerifyOutcome::VerifiedRedirectLogin
+        );
+        // Second use of same token finds verification_link = NULL (0 rows updated) -> rejected
+        assert_eq!(
+            evaluate_verification_update("abc123tokenxyz", 0),
+            VerifyOutcome::InvalidOrExpiredRedirectLogin
+        );
+        // Empty or whitespace-containing token -> rejected even before query
+        assert_eq!(
+            evaluate_verification_update("", 1),
+            VerifyOutcome::InvalidOrExpiredRedirectLogin
+        );
+        assert_eq!(
+            evaluate_verification_update("bad token", 1),
+            VerifyOutcome::InvalidOrExpiredRedirectLogin
+        );
+    }
+
+    #[test]
+    fn enamad_domain_uses_site_safe_host_not_untrusted_headers() {
+        let s = Site {
+            url: "https://proresume.ir:8443/app".to_string(),
+            website_host: "proresume.ir:8010".to_string(),
+            vapid_public_key: String::new(),
+        };
+        assert_eq!(s.safe_host(), "proresume.ir");
+
+        let fallback = Site {
+            url: "https://panel.example.ir/".to_string(),
+            website_host: "   ".to_string(),
+            vapid_public_key: String::new(),
+        };
+        assert_eq!(fallback.safe_host(), "panel.example.ir");
+    }
 }

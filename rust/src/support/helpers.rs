@@ -110,16 +110,19 @@ pub fn split_comma(raw: Option<&str>) -> Vec<String> {
 }
 
 pub fn cookie_consent(lang_code: &str) -> (String, String) {
-    if lang_code == "ar" {
-        (
+    match lang_code.trim().to_ascii_lowercase().as_str() {
+        "fa" => (
+            "تجربه شما در این سایت با پذیرش کوکی‌ها بهبود می‌یابد.".to_string(),
+            "پذیرش کوکی‌ها".to_string(),
+        ),
+        "ar" => (
             "سيتم تحسين تجربتنا على هذا الموقع من خلال السماح بملفات تعريف الارتباط".to_string(),
             "السماح".to_string(),
-        )
-    } else {
-        (
+        ),
+        _ => (
             "Your experience on this site will be improved by allowing cookies.".to_string(),
             "Allow cookies".to_string(),
-        )
+        ),
     }
 }
 
@@ -158,19 +161,212 @@ pub fn parse_date_ymd(raw: &str) -> Option<(i32, u32, u32)> {
 }
 
 pub fn is_valid_email(email: &str) -> bool {
-    if email.contains(char::is_whitespace) {
+    if email.is_empty()
+        || email.len() > 254
+        || email.chars().any(|c| c.is_whitespace() || c.is_ascii_control())
+    {
         return false;
     }
-    let mut parts = email.split('@');
-    let local = parts.next().unwrap_or("");
-    let domain = parts.next().unwrap_or("");
-    if parts.next().is_some() || local.is_empty() || domain.is_empty() {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || domain.is_empty()
+        || domain.len() > 253
+        || domain.contains('@')
+    {
         return false;
     }
-    if !domain.contains('.') || domain.starts_with('.') || domain.ends_with('.') {
+    if local.starts_with('.') || local.ends_with('.') || local.contains("..") {
         return false;
     }
-    true
+    if !local.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'.' | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'/' | b'=' | b'?'
+                    | b'^' | b'_' | b'`' | b'{' | b'|' | b'}' | b'~' | b'-'
+            )
+    }) {
+        return false;
+    }
+    if !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+    }
+    let tld = labels[labels.len() - 1];
+    tld.len() >= 2 && (tld.bytes().all(|b| b.is_ascii_alphabetic()) || tld.to_ascii_lowercase().starts_with("xn--"))
+}
+
+/// Sanitize a URL for `href` / `src` attributes, allowing only `https://`,
+/// `http://`, same-origin relative `/` paths (excluding `//`), and optionally
+/// `mailto:` / `tel:`. Returns `"#"` for empty or unsafe schemes (`javascript:`,
+/// `data:`, `vbscript:`, control-char obfuscation, etc.).
+pub fn safe_http_url(raw: &str, allow_contact_schemes: bool) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_ascii_control()) {
+        return "#".to_string();
+    }
+    if trimmed.starts_with('/') {
+        if trimmed.starts_with("//") || trimmed.starts_with("/\\") {
+            return "#".to_string();
+        }
+        return trimmed.to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) {
+        let host_part = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if host_part.is_empty() || host_part.chars().any(char::is_whitespace) {
+            return "#".to_string();
+        }
+        return trimmed.to_string();
+    }
+    if allow_contact_schemes {
+        if let Some(addr) = lower.strip_prefix("mailto:") {
+            if !addr.is_empty() && !addr.chars().any(char::is_whitespace) {
+                return trimmed.to_string();
+            }
+        }
+        if let Some(num) = lower.strip_prefix("tel:") {
+            if !num.is_empty() && !num.chars().any(char::is_whitespace) {
+                return trimmed.to_string();
+            }
+        }
+    }
+    "#".to_string()
+}
+
+/// Verify image magic bytes instead of trusting extension or client MIME.
+/// Supports JPEG and PNG always, plus GIF and WEBP when `allow_gif_webp` is true.
+pub fn inspect_image_magic_bytes(bytes: &[u8], allow_gif_webp: bool) -> Option<&'static str> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 8 && bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if allow_gif_webp {
+        if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+            return Some("image/gif");
+        }
+        if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+            return Some("image/webp");
+        }
+    }
+    None
+}
+
+/// Validate and normalize a 3- or 6-digit hex color string. Preserves leading `#`
+/// convention of `default` (returns `default` if `raw` is invalid).
+pub fn normalize_hex_color(raw: &str, default: &str) -> String {
+    let hex = raw.trim().trim_start_matches('#');
+    if (hex.len() == 3 || hex.len() == 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if default.trim_start().starts_with('#') {
+            format!("#{}", hex.to_ascii_lowercase())
+        } else {
+            hex.to_ascii_lowercase()
+        }
+    } else {
+        default.to_string()
+    }
+}
+
+/// Reserved top-level route / system slugs that cannot be used as usernames.
+pub fn is_reserved_slug(slug: &str) -> bool {
+    let normalized = slug.trim().to_ascii_lowercase();
+    matches!(
+        normalized.as_str(),
+        "" | "admin"
+            | "user"
+            | "api"
+            | "assets"
+            | "react"
+            | "login"
+            | "logout"
+            | "forgot"
+            | "password"
+            | "pricing"
+            | "blogs"
+            | "blog"
+            | "contact"
+            | "faqs"
+            | "templates"
+            | "website-templates"
+            | "cv-templates"
+            | "vcards"
+            | "users"
+            | "p"
+            | "registration"
+            | "register"
+            | "success"
+            | "membership"
+            | "enamad"
+            | "push"
+            | "subscribe"
+            | "coupon"
+            | "payment"
+            | "changelanguage"
+            | "subcheck"
+            | "check-payment"
+            | "check"
+            | "zarinpal"
+            | "zibal"
+            | "idpay"
+            | "nextpay"
+            | "payir"
+            | "mellat"
+            | "sw.js"
+            | "balepay"
+            | "card-to-card"
+            | "nowpayments"
+            | "preview"
+            | "up"
+            | "robots.txt"
+            | "sitemap.xml"
+            | "llms.txt"
+            | "favicon.ico"
+            | "storage"
+            | "public"
+            | "dashboard"
+            | "profile"
+            | "settings"
+            | "billing"
+            | "checkout"
+            | "support"
+            | "stripe"
+            | "paypal"
+            | "iyzico"
+    )
+}
+
+/// Constant-time byte slice comparison for secret/HMAC verification.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// Parse the `menus.menus` JSON array and enrich numeric page-ID items with
@@ -285,9 +481,14 @@ mod tests {
     #[test]
     fn email_validation_checks_basic_syntax() {
         assert!(is_valid_email("user@example.com"));
+        assert!(is_valid_email("first.last+tag@sub.example.ir"));
         assert!(!is_valid_email("bad email@example.com"));
+        assert!(!is_valid_email("user@example.com\r\nBcc:evil@x.com"));
         assert!(!is_valid_email("missing-at.com"));
         assert!(!is_valid_email("user@.example.com"));
+        assert!(!is_valid_email("user@-example.com"));
+        assert!(!is_valid_email(".user@example.com"));
+        assert!(!is_valid_email("user@example.1"));
     }
 
     #[test]
@@ -295,5 +496,74 @@ mod tests {
         assert_eq!(full_name(Some("Ali"), Some("Rezaei")), "Ali Rezaei");
         assert_eq!(full_name(Some("Ali"), None), "Ali");
         assert_eq!(full_name(None, None), "");
+    }
+
+    #[test]
+    fn safe_http_url_blocks_xss_and_allows_safe_schemes() {
+        assert_eq!(safe_http_url("javascript:alert(1)", false), "#");
+        assert_eq!(safe_http_url("  JaVaScRiPt:alert(1)", true), "#");
+        assert_eq!(safe_http_url("java\tscript:alert(1)", false), "#");
+        assert_eq!(safe_http_url("data:text/html,<script>alert(1)</script>", false), "#");
+        assert_eq!(safe_http_url("vbscript:msgbox(1)", false), "#");
+        assert_eq!(safe_http_url("//evil.com/phish", false), "#");
+        assert_eq!(safe_http_url("", false), "#");
+        assert_eq!(safe_http_url("https://proresume.ir/ali", false), "https://proresume.ir/ali");
+        assert_eq!(safe_http_url("http://127.0.0.1:8010/login", false), "http://127.0.0.1:8010/login");
+        assert_eq!(safe_http_url("/pricing", false), "/pricing");
+        assert_eq!(safe_http_url("mailto:info@example.com", false), "#");
+        assert_eq!(safe_http_url("mailto:info@example.com", true), "mailto:info@example.com");
+        assert_eq!(safe_http_url("tel:+989121234567", true), "tel:+989121234567");
+    }
+
+    #[test]
+    fn inspect_image_magic_bytes_validates_headers_and_rejects_svg_html() {
+        let png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+        let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00];
+        let gif = b"GIF89a\x01\x00";
+        let webp = b"RIFF\x00\x00\x00\x00WEBP";
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        let html = b"<html><body><script>alert(1)</script></body></html>";
+
+        assert_eq!(inspect_image_magic_bytes(&png, false), Some("image/png"));
+        assert_eq!(inspect_image_magic_bytes(&jpg, false), Some("image/jpeg"));
+        assert_eq!(inspect_image_magic_bytes(gif, false), None);
+        assert_eq!(inspect_image_magic_bytes(gif, true), Some("image/gif"));
+        assert_eq!(inspect_image_magic_bytes(webp, true), Some("image/webp"));
+        assert_eq!(inspect_image_magic_bytes(svg, true), None);
+        assert_eq!(inspect_image_magic_bytes(html, true), None);
+        assert_eq!(inspect_image_magic_bytes(b"", true), None);
+    }
+
+    #[test]
+    fn normalize_hex_color_prevents_css_injection() {
+        assert_eq!(normalize_hex_color("#0F766E", "#007bff"), "#0f766e");
+        assert_eq!(normalize_hex_color("abc", "#007bff"), "#abc");
+        assert_eq!(normalize_hex_color("#0F766E", "007bff"), "0f766e");
+        assert_eq!(normalize_hex_color("red; background:url(x)", "#007bff"), "#007bff");
+        assert_eq!(normalize_hex_color("12345", "007bff"), "007bff");
+    }
+
+    #[test]
+    fn reserved_slugs_and_cookie_consent_fa() {
+        assert!(is_reserved_slug("admin"));
+        assert!(is_reserved_slug("Admin"));
+        assert!(is_reserved_slug("up"));
+        assert!(is_reserved_slug("robots.txt"));
+        assert!(is_reserved_slug("sitemap.xml"));
+        assert!(is_reserved_slug("llms.txt"));
+        assert!(!is_reserved_slug("dr-karimi"));
+
+        let (fa_msg, fa_btn) = cookie_consent("fa");
+        assert!(fa_msg.contains("کوکی"));
+        assert!(!fa_btn.is_empty());
+        assert!(cookie_consent("ar").0.contains("ملفات"));
+        assert!(cookie_consent("en").0.contains("cookies"));
+    }
+
+    #[test]
+    fn constant_time_eq_works() {
+        assert!(constant_time_eq(b"secret123", b"secret123"));
+        assert!(!constant_time_eq(b"secret123", b"secret124"));
+        assert!(!constant_time_eq(b"secret", b"secret123"));
     }
 }

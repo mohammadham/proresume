@@ -11,6 +11,7 @@ use crate::config::site::Site;
 use crate::http::handlers::misc;
 use crate::support::helpers;
 use crate::support::i18n;
+use crate::support::jalali;
 use crate::support::mail;
 use crate::support::rows::*;
 use crate::support::themes::{CV_TEMPLATES, PROFILE_THEMES, THEME_CATEGORIES, VCARD_TEMPLATES};
@@ -163,6 +164,71 @@ async fn terms_list() -> laravel::Result<Vec<&'static str>> {
     Ok(out)
 }
 
+fn count_note(v: Option<i64>) -> String {
+    match v {
+        None | Some(0) => String::new(),
+        Some(999999) => "unlimited".to_string(),
+        Some(n) => format!("({})", n),
+    }
+}
+
+fn spaced_note(v: Option<i64>) -> String {
+    match v {
+        None | Some(0) => String::new(),
+        Some(999999) => "unlimited".to_string(),
+        Some(n) => format!(" ({})", n),
+    }
+}
+
+fn map_package_feature_items(
+    p: &PackageRow,
+    all_pfeatures: &[String],
+    has: &dyn Fn(&str) -> bool,
+) -> Vec<Value> {
+    let themes = p
+        .themes
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .map(|v| v.as_array().map(|a| a.len()).unwrap_or(0))
+        .unwrap_or(0);
+
+    let mut items: Vec<Value> = Vec::new();
+    let themes_note = if themes > 0 {
+        format!("({})", themes)
+    } else {
+        String::new()
+    };
+    items.push(json!({"key": "Themes", "checked": themes > 0, "note": themes_note}));
+
+    for feature in all_pfeatures {
+        let key = feature.as_str();
+        match key {
+            "vCard" => items.push(json!({"key": "vCard", "checked": has(key) && p.number_of_vcards.unwrap_or(0) > 0, "note": count_note(p.number_of_vcards)})),
+            "Blog" => {
+                items.push(json!({"key": "Blog", "checked": has(key) && p.number_of_blogs.unwrap_or(0) > 0, "note": count_note(p.number_of_blogs)}));
+                items.push(json!({"key": "Blog Category", "checked": p.number_of_blog_categories.unwrap_or(0) != 0, "note": spaced_note(p.number_of_blog_categories)}));
+            }
+            "Portfolio" => {
+                items.push(json!({"key": "Portfolio", "checked": has(key) && p.number_of_portfolios.unwrap_or(0) > 0, "note": count_note(p.number_of_portfolios)}));
+                items.push(json!({"key": "Portfolio Category", "checked": p.number_of_portfolio_categories.unwrap_or(0) != 0, "note": spaced_note(p.number_of_portfolio_categories)}));
+            }
+            "Service" => items.push(json!({"key": "Service", "checked": has(key) && p.number_of_services.unwrap_or(0) > 0, "note": count_note(p.number_of_services)})),
+            "Skill" => items.push(json!({"key": "Skill", "checked": has(key) && p.number_of_skills.unwrap_or(0) > 0, "note": count_note(p.number_of_skills)})),
+            "Experience" => items.push(json!({"key": "Experience", "checked": has(key) && p.number_of_job_expriences.unwrap_or(0) > 0, "note": count_note(p.number_of_job_expriences)})),
+            "Custom Domain" | "Subdomain" | "QR Builder" | "Online CV & Export"
+            | "Follow/Unfollow" | "Achievements" | "Testimonial" | "Appointment"
+            | "Google Analytics" | "Disqus" | "WhatsApp" | "Facebook Pixel" | "Tawk.to" => {
+                items.push(json!({"key": key, "checked": has(key), "note": ""}));
+            }
+            _ => {}
+        }
+    }
+
+    items.push(json!({"key": "Languages", "checked": p.number_of_languages.unwrap_or(0) > 0, "note": spaced_note(p.number_of_languages)}));
+    items.push(json!({"key": "Education", "checked": p.number_of_education.unwrap_or(0) > 0, "note": spaced_note(p.number_of_education)}));
+    items
+}
+
 async fn all_packages(st: &Settings, site: &Site) -> laravel::Result<Vec<Value>> {
     let (symbol, position) = currency_for(st).await?;
     let all_pfeatures = helpers::json_array(st.be.package_features.as_deref());
@@ -177,57 +243,7 @@ async fn all_packages(st: &Settings, site: &Site) -> laravel::Result<Vec<Value>>
     for p in rows {
         let p_features = helpers::json_array(p.features.as_deref());
         let has = |key: &str| p_features.iter().any(|f| f == key);
-        let themes = p.themes.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).map(|v| v.as_array().map(|a| a.len()).unwrap_or(0)).unwrap_or(0);
-
-        let mut items: Vec<Value> = Vec::new();
-        let themes_note = if themes > 0 {
-            format!("({})", themes)
-        } else {
-            String::new()
-        };
-        items.push(json!({"key": "Themes", "checked": themes > 0, "note": themes_note}));
-
-        let count_note = |v: Option<i64>| -> String {
-            match v {
-                None | Some(0) => String::new(),
-                Some(999999) => "unlimited".to_string(),
-                Some(n) => format!("({})", n),
-            }
-        };
-        let spaced_note = |v: Option<i64>| -> String {
-            match v {
-                None | Some(0) => String::new(),
-                Some(999999) => "unlimited".to_string(),
-                Some(n) => format!(" ({})", n),
-            }
-        };
-
-        for feature in &all_pfeatures {
-            let key = feature.as_str();
-            match key {
-                "vCard" => items.push(json!({"key": "vCard", "checked": has(key) && p.number_of_vcards.unwrap_or(0) > 0, "note": count_note(p.number_of_vcards)})),
-                "Blog" => {
-                    items.push(json!({"key": "Blog", "checked": has(key) && p.number_of_blogs.unwrap_or(0) > 0, "note": count_note(p.number_of_blogs)}));
-                    items.push(json!({"key": "Blog Category", "checked": p.number_of_blog_categories.unwrap_or(0) != 0, "note": spaced_note(p.number_of_blog_categories)}));
-                }
-                "Portfolio" => {
-                    items.push(json!({"key": "Portfolio", "checked": has(key) && p.number_of_portfolios.unwrap_or(0) > 0, "note": count_note(p.number_of_portfolios)}));
-                    items.push(json!({"key": "Portfolio Category", "checked": p.number_of_portfolio_categories.unwrap_or(0) != 0, "note": spaced_note(p.number_of_portfolio_categories)}));
-                }
-                "Service" => items.push(json!({"key": "Service", "checked": has(key) && p.number_of_services.unwrap_or(0) > 0, "note": count_note(p.number_of_services)})),
-                "Skill" => items.push(json!({"key": "Skill", "checked": has(key) && p.number_of_skills.unwrap_or(0) > 0, "note": count_note(p.number_of_skills)})),
-                "Experience" => items.push(json!({"key": "Experience", "checked": has(key) && p.number_of_job_expriences.unwrap_or(0) > 0, "note": count_note(p.number_of_skills)})),
-                "Custom Domain" | "Subdomain" | "QR Builder" | "Online CV & Export"
-                | "Follow/Unfollow" | "Achievements" | "Testimonial" | "Appointment"
-                | "Google Analytics" | "Disqus" | "WhatsApp" | "Facebook Pixel" | "Tawk.to" => {
-                    items.push(json!({"key": key, "checked": has(key), "note": ""}));
-                }
-                _ => {}
-            }
-        }
-
-        items.push(json!({"key": "Languages", "checked": p.number_of_languages.unwrap_or(0) > 0, "note": spaced_note(p.number_of_languages)}));
-        items.push(json!({"key": "Education", "checked": p.number_of_education.unwrap_or(0) > 0, "note": spaced_note(p.number_of_education)}));
+        let items = map_package_feature_items(&p, &all_pfeatures, &has);
 
         let trial = p.is_trial.as_deref() == Some("1") && p.price != 0.0;
         let price = if p.price == 0.0 {
@@ -251,14 +267,36 @@ async fn all_packages(st: &Settings, site: &Site) -> laravel::Result<Vec<Value>>
     Ok(out)
 }
 
-async fn blog_card(b: BlogCardRow, base: &str) -> Value {
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct FrontBlogCardRow {
+    id: i64,
+    slug: Option<String>,
+    title: Option<String>,
+    cat_id: Option<i64>,
+    cat_name: Option<String>,
+    main_image: Option<String>,
+    created_label: Option<String>,
+    iso_date: Option<String>,
+}
+
+fn format_blog_date(lang_code: Option<&str>, iso_date: Option<&str>, created_label: Option<&str>) -> String {
+    if lang_code == Some("fa") {
+        if let Some(jalali_str) = iso_date.and_then(jalali::format_jalali_long_fa) {
+            return jalali_str;
+        }
+    }
+    created_label.unwrap_or_default().to_string()
+}
+
+async fn blog_card(b: FrontBlogCardRow, base: &str, lang_code: Option<&str>) -> Value {
+    let created_at = format_blog_date(lang_code, b.iso_date.as_deref(), b.created_label.as_deref());
     json!({
         "id": b.id,
         "slug": b.slug,
         "title": b.title,
         "category_id": b.cat_id,
         "category_name": b.cat_name.clone().unwrap_or_default(),
-        "created_at": b.created_label.unwrap_or_default(),
+        "created_at": created_at,
         "main_image": b.main_image,
         "url": format!("{}/blog/{}/{}", base, b.slug.clone().unwrap_or_default(), b.id),
     })
@@ -525,9 +563,9 @@ pub async fn home(session: Session, site: Section<Site>) -> laravel::Result<Resp
     .select_as::<TemplateUserRow>()
     .await?;
     let blogs = db::query!(
-        "SELECT b.id, b.slug, b.title, b.bcategory_id AS cat_id, bc.name AS cat_name, b.main_image, DATE_FORMAT(b.created_at, '%M %e, %Y') AS created_label FROM blogs b LEFT JOIN bcategories bc ON bc.id = b.bcategory_id WHERE b.language_id = {lang_id} ORDER BY b.id DESC LIMIT 2"
+        "SELECT b.id, b.slug, b.title, b.bcategory_id AS cat_id, bc.name AS cat_name, b.main_image, DATE_FORMAT(b.created_at, '%M %e, %Y') AS created_label, DATE_FORMAT(b.created_at, '%Y-%m-%d') AS iso_date FROM blogs b LEFT JOIN bcategories bc ON bc.id = b.bcategory_id WHERE b.language_id = {lang_id} ORDER BY b.id DESC LIMIT 2"
     )
-    .select_as::<BlogCardRow>()
+    .select_as::<FrontBlogCardRow>()
     .await?;
     let processes = db::query!(
         "SELECT id, language_id, image, title, serial_number FROM processes WHERE language_id = {lang_id} ORDER BY serial_number ASC"
@@ -569,7 +607,7 @@ pub async fn home(session: Session, site: Section<Site>) -> laravel::Result<Resp
         .collect();
     let mut blogs_json = Vec::new();
     for b in blogs {
-        blogs_json.push(blog_card(b, &base).await);
+        blogs_json.push(blog_card(b, &base, lang.code.as_deref()).await);
     }
     let seo = seo_for(lang_id).await?;
     let terms = terms_list().await?;
@@ -705,6 +743,20 @@ pub struct RegisterInput {
     pub password_confirmation: Option<String>,
     pub status: Option<String>,
     pub id: Option<String>,
+    #[serde(rename = "g-recaptcha-response")]
+    pub recaptcha: Option<String>,
+}
+
+pub(crate) fn validate_register_username(username: &str) -> Result<(), &'static str> {
+    if username.is_empty() {
+        Err("The username field is required.")
+    } else if !username.chars().all(|c| c.is_alphanumeric()) {
+        Err("The username field may only contain letters and numbers.")
+    } else if helpers::is_reserved_slug(username) {
+        Err("The username is reserved and cannot be used.")
+    } else {
+        Ok(())
+    }
 }
 
 fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<String>) {
@@ -728,14 +780,8 @@ pub async fn register(
     let confirmation = input.password_confirmation.clone().unwrap_or_default();
 
     let mut errors = Map::new();
-    if username.is_empty() {
-        push_error(&mut errors, "username", "The username field is required.");
-    } else if !username.chars().all(|c| c.is_alphanumeric()) {
-        push_error(
-            &mut errors,
-            "username",
-            "The username field may only contain letters and numbers.",
-        );
+    if let Err(msg) = validate_register_username(&username) {
+        push_error(&mut errors, "username", msg);
     } else {
         let taken = db::query!("SELECT COUNT(*) FROM users WHERE username = {username}")
             .scalar::<i64>()
@@ -776,6 +822,30 @@ pub async fn register(
         );
     }
 
+    let st = load_settings(&session).await?;
+    if st.bs.is_recaptcha == 1 {
+        let token = input.recaptcha.clone().unwrap_or_default();
+        if token.trim().is_empty() {
+            let t = |key: &str| tr(&st.lang, key);
+            push_error(
+                &mut errors,
+                "g-recaptcha-response",
+                format!("{}.", t("Please verify that you are not a robot")),
+            );
+        } else if !misc::recaptcha_ok(st.lang.id, &token).await? {
+            let t = |key: &str| tr(&st.lang, key);
+            push_error(
+                &mut errors,
+                "g-recaptcha-response",
+                format!(
+                    "{}! {}.",
+                    t("Captcha error"),
+                    t("try again later or contact site admin")
+                ),
+            );
+        }
+    }
+
     if !errors.is_empty() {
         return Ok(Json(json!({"errors": errors}))
             .into_response()
@@ -794,12 +864,13 @@ pub async fn register(
             .with_status(StatusCode::NOT_FOUND));
     }
 
+    let password_hash = laravel::hash::make(&password).await?.as_str().to_string();
     session.put(
         "data",
         json!({
             "username": username,
             "email": email,
-            "password": password,
+            "password_hash": password_hash,
             "status": input.status.clone().unwrap_or_default(),
             "id": raw_id,
         }),
@@ -814,24 +885,46 @@ async fn fmt_today(fmt: &str) -> laravel::Result<String> {
     Ok(row.and_then(|r| r.d).unwrap_or_default())
 }
 
-async fn expiry_date(status: &str, term: &str, trial_days: Option<i64>) -> laravel::Result<String> {
+async fn expiry_iso_date(status: &str, term: &str, trial_days: Option<i64>) -> laravel::Result<String> {
     if status == "trial" {
         let days = trial_days.unwrap_or(0);
         let row = db::query!(
-            "SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL {days} DAY), '%d-%m-%Y') AS d"
+            "SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL {days} DAY), '%Y-%m-%d') AS d"
         )
         .select_one_as::<DateRow>()
         .await?;
         return Ok(row.and_then(|r| r.d).unwrap_or_default());
     }
     let row = match term {
-        "daily" => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 DAY), '%d-%m-%Y') AS d").select_one_as::<DateRow>().await?,
-        "weekly" => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 WEEK), '%d-%m-%Y') AS d").select_one_as::<DateRow>().await?,
-        "monthly" => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 MONTH), '%d-%m-%Y') AS d").select_one_as::<DateRow>().await?,
-        "lifetime" => return Ok("31-12-9999".to_string()),
-        _ => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 YEAR), '%d-%m-%Y') AS d").select_one_as::<DateRow>().await?,
+        "daily" => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 DAY), '%Y-%m-%d') AS d").select_one_as::<DateRow>().await?,
+        "weekly" => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 WEEK), '%Y-%m-%d') AS d").select_one_as::<DateRow>().await?,
+        "monthly" => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 MONTH), '%Y-%m-%d') AS d").select_one_as::<DateRow>().await?,
+        "lifetime" => return Ok("9999-12-31".to_string()),
+        _ => db::query!("SELECT DATE_FORMAT(DATE_ADD(CURDATE(), INTERVAL 1 YEAR), '%Y-%m-%d') AS d").select_one_as::<DateRow>().await?,
     };
     Ok(row.and_then(|r| r.d).unwrap_or_default())
+}
+
+pub(crate) fn format_checkout_date(lang_code: Option<&str>, iso_ymd: &str) -> String {
+    if iso_ymd == "9999-12-31" {
+        if lang_code == Some("fa") {
+            let t = i18n::trans("fa", "lifetime");
+            if t != "lifetime" && !t.trim().is_empty() {
+                return t;
+            }
+            return "نامحدود".to_string();
+        }
+        return "31-12-9999".to_string();
+    }
+    if lang_code == Some("fa") {
+        if let Some(j) = jalali::format_jalali_long_fa(iso_ymd) {
+            return j;
+        }
+    }
+    if let Some((y, m, d)) = jalali::parse_iso_date(iso_ymd) {
+        return format!("{:02}-{:02}-{:04}", d, m, y);
+    }
+    iso_ymd.to_string()
 }
 
 pub async fn checkout_summary(
@@ -860,8 +953,10 @@ pub async fn checkout_summary(
     let coupon_applied = session.has("coupon");
     let status = data["status"].as_str().unwrap_or("regular").to_string();
     let term = package.term.clone().unwrap_or_default();
-    let start_date = fmt_today("%d-%m-%Y").await?;
-    let expire = expiry_date(&status, &term, package.trial_days).await?;
+    let start_iso = fmt_today("%Y-%m-%d").await?;
+    let expire_iso = expiry_iso_date(&status, &term, package.trial_days).await?;
+    let start_date = format_checkout_date(st.lang.code.as_deref(), &start_iso);
+    let expire = format_checkout_date(st.lang.code.as_deref(), &expire_iso);
 
     let online: Vec<NameRow> = db::query!(
         "SELECT name FROM payment_gateways WHERE status = 1 ORDER BY id"
@@ -1068,6 +1163,7 @@ pub async fn payment_instructions(request: Request) -> laravel::Result<Response>
 #[derive(Default)]
 pub struct BlogsQuery {
     pub page: Option<u32>,
+    pub per_page: Option<u32>,
     pub category: Option<String>,
     pub term: Option<String>,
 }
@@ -1081,7 +1177,7 @@ pub async fn blogs(
     let lang_id = st.lang.id;
     let base = site.base_url();
     let page = query.page.unwrap_or(1).max(1) as i64;
-    let per_page: i64 = 3;
+    let per_page: i64 = query.per_page.unwrap_or(3).clamp(1, 50) as i64;
     let offset = (page - 1) * per_page;
     let cat = query.category.clone().filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string());
     let term = query.term.clone().filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_string());
@@ -1103,13 +1199,13 @@ pub async fn blogs(
     let term_s2 = term_s.clone();
     let term_like2 = term_like.clone();
     let rows = db::query!(
-        "SELECT b.id, b.slug, b.title, b.bcategory_id AS cat_id, bc.name AS cat_name, b.main_image, DATE_FORMAT(b.created_at, '%M %e, %Y') AS created_label FROM blogs b LEFT JOIN bcategories bc ON bc.id = b.bcategory_id WHERE b.language_id = {lang_id} AND ({cat_s2} = '' OR (b.bcategory_id = {cat_num2} AND {cat_hit2} = 0)) AND ({term_s2} = '' OR b.title LIKE {term_like2}) ORDER BY b.serial_number ASC LIMIT {per_page} OFFSET {offset}"
+        "SELECT b.id, b.slug, b.title, b.bcategory_id AS cat_id, bc.name AS cat_name, b.main_image, DATE_FORMAT(b.created_at, '%M %e, %Y') AS created_label, DATE_FORMAT(b.created_at, '%Y-%m-%d') AS iso_date FROM blogs b LEFT JOIN bcategories bc ON bc.id = b.bcategory_id WHERE b.language_id = {lang_id} AND ({cat_s2} = '' OR (b.bcategory_id = {cat_num2} AND {cat_hit2} = 0)) AND ({term_s2} = '' OR b.title LIKE {term_like2}) ORDER BY b.serial_number ASC LIMIT {per_page} OFFSET {offset}"
     )
-    .select_as::<BlogCardRow>()
+    .select_as::<FrontBlogCardRow>()
     .await?;
     let mut blogs_json = Vec::new();
     for b in rows {
-        blogs_json.push(blog_card(b, &base).await);
+        blogs_json.push(blog_card(b, &base, st.lang.code.as_deref()).await);
     }
     let bcats = db::query!(
         "SELECT id, name FROM bcategories WHERE language_id = {lang_id} AND status = 1 ORDER BY serial_number ASC"
@@ -1129,6 +1225,16 @@ pub async fn blogs(
     .into_response())
 }
 
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct FrontBlogDetailsRow {
+    id: i64,
+    title: Option<String>,
+    main_image: Option<String>,
+    content: Option<String>,
+    created_label: Option<String>,
+    iso_date: Option<String>,
+}
+
 pub async fn blog_details(
     Params((slug, id)): Params<(String, i64)>,
     session: Session,
@@ -1137,9 +1243,9 @@ pub async fn blog_details(
     let st = load_settings(&session).await?;
     let lang_id = st.lang.id;
     let blog = db::query!(
-        "SELECT id, title, main_image, CAST(content AS CHAR) AS content FROM blogs WHERE id = {id} LIMIT 1"
+        "SELECT id, title, main_image, CAST(content AS CHAR) AS content, DATE_FORMAT(created_at, '%M %e, %Y') AS created_label, DATE_FORMAT(created_at, '%Y-%m-%d') AS iso_date FROM blogs WHERE id = {id} LIMIT 1"
     )
-    .select_one_as::<BlogDetailsRow>()
+    .select_one_as::<FrontBlogDetailsRow>()
     .await?;
     let Some(blog) = blog else {
         return Ok(Json(json!({"message": format!("No query results for model [App\\Models\\Blog] {}", id)}))
@@ -1154,12 +1260,18 @@ pub async fn blog_details(
     .await?;
     let share_url = helpers::urlencode(&request.full_url());
     let content = helpers::replace_base_url(blog.content.as_deref().unwrap_or(""), &request.origin());
+    let created_at = format_blog_date(
+        st.lang.code.as_deref(),
+        blog.iso_date.as_deref(),
+        blog.created_label.as_deref(),
+    );
     Ok(Json(json!({
         "blog": {
             "id": blog.id,
             "title": blog.title,
             "main_image": blog.main_image,
             "content": content,
+            "created_at": created_at,
             "share_url": share_url,
         },
         "bcats": bcats,
@@ -1471,6 +1583,7 @@ pub async fn vcards(session: Session) -> laravel::Result<Response> {
 #[derive(Default)]
 pub struct UsersQuery {
     pub page: Option<u32>,
+    pub per_page: Option<u32>,
     pub designation: Option<String>,
     pub search: Option<String>,
     pub location: Option<String>,
@@ -1483,7 +1596,7 @@ pub async fn users(
 ) -> laravel::Result<Response> {
     let st = load_settings(&session).await?;
     let page = query.page.unwrap_or(1).max(1) as i64;
-    let per_page: i64 = 9;
+    let per_page: i64 = query.per_page.unwrap_or(9).clamp(1, 50) as i64;
     let offset = (page - 1) * per_page;
     let designation = query
         .designation
@@ -1580,8 +1693,29 @@ pub async fn flash_clear(session: Session) -> laravel::Result<Response> {
     Ok(Json(json!({"ok": true})).into_response())
 }
 
+#[laravel::query]
+#[derive(Default)]
+pub struct ChangeLangQuery {
+    pub redirect: Option<String>,
+}
+
+pub(crate) fn safe_redirect_path(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.starts_with('/')
+        && !s.starts_with("//")
+        && !s.contains('\\')
+        && !s.contains('\r')
+        && !s.contains('\n')
+    {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
 pub async fn change_language(
     Params(lang): Params<String>,
+    Query(q): Query<ChangeLangQuery>,
     session: Session,
     site: Section<Site>,
 ) -> Redirect {
@@ -1593,5 +1727,85 @@ pub async fn change_language(
     if let Some(code) = exists {
         session.put("lang", code);
     }
-    Redirect::to(format!("{}/", site.base_url()))
+    let target = match safe_redirect_path(q.redirect.as_deref()) {
+        Some(path) => format!("{}{}", site.base_url(), path),
+        None => format!("{}/", site.base_url()),
+    };
+    Redirect::to(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_rejects_reserved_and_invalid_usernames() {
+        assert_eq!(
+            validate_register_username("admin"),
+            Err("The username is reserved and cannot be used.")
+        );
+        assert_eq!(
+            validate_register_username("api"),
+            Err("The username is reserved and cannot be used.")
+        );
+        assert!(validate_register_username("ali_karimi").is_err());
+        assert!(validate_register_username("").is_err());
+        assert!(validate_register_username("alikarimi2026").is_ok());
+    }
+
+    #[test]
+    fn safe_redirect_path_allows_only_same_origin_relative_paths() {
+        assert_eq!(safe_redirect_path(Some("/pricing")), Some("/pricing".to_string()));
+        assert_eq!(safe_redirect_path(Some("/blogs?page=2")), Some("/blogs?page=2".to_string()));
+        assert_eq!(safe_redirect_path(Some("https://evil.com")), None);
+        assert_eq!(safe_redirect_path(Some("//evil.com/phish")), None);
+        assert_eq!(safe_redirect_path(Some("/\\evil.com")), None);
+        assert_eq!(safe_redirect_path(Some("/ok\r\nLocation: x")), None);
+        assert_eq!(safe_redirect_path(None), None);
+    }
+
+    #[test]
+    fn package_experience_maps_job_expriences_not_skills() {
+        let pkg = PackageRow {
+            id: 1,
+            title: Some("Pro".into()),
+            price: 100.0,
+            term: Some("monthly".into()),
+            featured: Some("1".into()),
+            is_trial: Some("0".into()),
+            trial_days: Some(0),
+            status: Some("1".into()),
+            features: Some(r#"["Skill","Experience"]"#.into()),
+            number_of_vcards: Some(0),
+            number_of_blogs: Some(0),
+            number_of_blog_categories: Some(0),
+            number_of_services: Some(0),
+            number_of_skills: Some(3),
+            number_of_portfolios: Some(0),
+            number_of_portfolio_categories: Some(0),
+            number_of_languages: Some(1),
+            number_of_job_expriences: Some(7),
+            number_of_education: Some(2),
+            themes: Some("[]".into()),
+        };
+        let all = vec!["Skill".to_string(), "Experience".to_string()];
+        let has = |k: &str| k == "Skill" || k == "Experience";
+        let items = map_package_feature_items(&pkg, &all, &has);
+        let skill = items.iter().find(|v| v["key"] == "Skill").unwrap();
+        let exp = items.iter().find(|v| v["key"] == "Experience").unwrap();
+        assert_eq!(skill["note"], "(3)");
+        assert_eq!(exp["note"], "(7)");
+        assert_eq!(exp["checked"], true);
+    }
+
+    #[test]
+    fn checkout_summary_formats_jalali_and_lifetime_for_fa() {
+        assert_eq!(format_checkout_date(Some("fa"), "2026-03-21"), "۱ فروردین ۱۴۰۵");
+        let life_fa = format_checkout_date(Some("fa"), "9999-12-31");
+        assert!(!life_fa.contains("9999"));
+        assert_ne!(life_fa, "31-12-9999");
+
+        assert_eq!(format_checkout_date(Some("en"), "2026-03-21"), "21-03-2026");
+        assert_eq!(format_checkout_date(Some("en"), "9999-12-31"), "31-12-9999");
+    }
 }

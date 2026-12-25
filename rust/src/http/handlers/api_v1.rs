@@ -32,6 +32,40 @@ struct AuthTokenRow {
     first_name: Option<String>,
     last_name: Option<String>,
     token_id: i64,
+    abilities: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct SelfUserRow {
+    id: i64,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    photo: Option<String>,
+    username: Option<String>,
+    service_type: Option<String>,
+    specialty: Option<String>,
+    email: Option<String>,
+    phone: Option<String>,
+    city: Option<String>,
+    district: Option<String>,
+    lat: Option<String>,
+    lng: Option<String>,
+    state: Option<String>,
+    address: Option<String>,
+    country: Option<String>,
+    zip_code: Option<String>,
+    featured: i64,
+    preview_template: i64,
+    template_img: Option<String>,
+    template_serial_number: i64,
+    feature_time: Option<String>,
+    status: i64,
+    online_status: i64,
+    email_verified: i64,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+    subdomain_status: i64,
+    template_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, db::FromRow)]
@@ -120,6 +154,25 @@ fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<S
     }
 }
 
+fn token_has_any_ability(abilities: Option<&str>, accepted: &[&str]) -> bool {
+    let Some(raw) = abilities.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    items.iter().filter_map(|v| v.as_str()).any(|ab| {
+        ab == "*" || accepted.iter().any(|req| *req == ab)
+    })
+}
+
+fn forbidden_ability() -> Response {
+    json_resp(
+        StatusCode::FORBIDDEN,
+        json!({"message": "This token does not have the required ability."}),
+    )
+}
+
 async fn auth(request: &Request) -> laravel::Result<Option<AuthTokenRow>> {
     let Some(raw) = request.bearer_token() else {
         return Ok(None);
@@ -132,26 +185,50 @@ async fn auth(request: &Request) -> laravel::Result<Option<AuthTokenRow>> {
     };
     let morph = "App\\Models\\User";
     let row = db::query!(
-        "SELECT u.id, u.email, u.password, u.phone, u.status, u.first_name, u.last_name, t.id AS token_id FROM personal_access_tokens t JOIN users u ON u.id = t.tokenable_id WHERE t.id = {token_id} AND t.tokenable_type = {morph} AND t.token = SHA2({plain}, 256) LIMIT 1"
+        "SELECT u.id, u.email, u.password, u.phone, u.status, u.first_name, u.last_name, t.id AS token_id, CAST(t.abilities AS CHAR) AS abilities \
+         FROM personal_access_tokens t \
+         JOIN users u ON u.id = t.tokenable_id \
+         WHERE t.id = {token_id} \
+           AND t.tokenable_type = {morph} \
+           AND t.token = SHA2({plain}, 256) \
+           AND u.status = 1 \
+           AND (t.expires_at IS NULL OR t.expires_at > NOW()) \
+         LIMIT 1"
     )
     .select_one_as::<AuthTokenRow>()
     .await?;
+    if let Some(ref authed) = row {
+        let tid = authed.token_id;
+        let _ = db::query!(
+            "UPDATE personal_access_tokens SET last_used_at = NOW() WHERE id = {tid} AND (last_used_at IS NULL OR last_used_at < DATE_SUB(NOW(), INTERVAL 1 MINUTE))"
+        )
+        .update()
+        .await;
+    }
     Ok(row)
 }
 
-async fn fetch_user(id: i64) -> laravel::Result<Option<ProviderRow>> {
+async fn fetch_self_user(id: i64) -> laravel::Result<Option<SelfUserRow>> {
     db::query!(
-        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, CAST(verification_link AS CHAR) AS verification_link, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, login_attempts, DATE_FORMAT(login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, template_name FROM users WHERE id = {id} LIMIT 1"
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, template_name FROM users WHERE id = {id} LIMIT 1"
     )
-    .select_one_as::<ProviderRow>()
+    .select_one_as::<SelfUserRow>()
+    .await
+}
+
+async fn fetch_public_provider(id: i64) -> laravel::Result<Option<PublicProviderRow>> {
+    db::query!(
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, online_status, subdomain_status, template_name FROM users WHERE id = {id} AND status = 1 LIMIT 1"
+    )
+    .select_one_as::<PublicProviderRow>()
     .await
 }
 
 async fn api_integration_json(user_id: i64) -> laravel::Result<Value> {
     let row = db::query!(
-        "SELECT id, user_id, api_key, is_active, app_type, CAST(settings AS CHAR) AS settings, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM api_integrations WHERE user_id = {user_id} LIMIT 1"
+        "SELECT id, user_id, is_active, app_type, CAST(settings AS CHAR) AS settings, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at FROM api_integrations WHERE user_id = {user_id} LIMIT 1"
     )
-    .select_one_as::<ApiIntegrationRow>()
+    .select_one_as::<PublicApiIntegrationRow>()
     .await?;
     Ok(match row {
         Some(a) => {
@@ -164,7 +241,6 @@ async fn api_integration_json(user_id: i64) -> laravel::Result<Value> {
             json!({
                 "id": a.id,
                 "user_id": a.user_id,
-                "api_key": a.api_key,
                 "is_active": a.is_active != 0,
                 "app_type": a.app_type,
                 "settings": settings,
@@ -176,7 +252,7 @@ async fn api_integration_json(user_id: i64) -> laravel::Result<Value> {
     })
 }
 
-async fn with_integration(row: &ProviderRow) -> laravel::Result<Value> {
+async fn with_integration(row: &PublicProviderRow) -> laravel::Result<Value> {
     let mut value = serde_json::to_value(row).unwrap_or_else(|_| json!({}));
     let integration = api_integration_json(row.id).await?;
     if let Value::Object(map) = &mut value {
@@ -190,7 +266,7 @@ async fn issue_token(user_id: i64) -> laravel::Result<String> {
     let morph = "App\\Models\\User";
     let abilities = "[\"*\"]";
     let token_id = db::query!(
-        "INSERT INTO personal_access_tokens (tokenable_type, tokenable_id, name, token, abilities, created_at, updated_at) VALUES ({morph}, {user_id}, 'api-token', SHA2({plain}, 256), {abilities}, NOW(), NOW())"
+        "INSERT INTO personal_access_tokens (tokenable_type, tokenable_id, name, token, abilities, expires_at, created_at, updated_at) VALUES ({morph}, {user_id}, 'api-token', SHA2({plain}, 256), {abilities}, DATE_ADD(NOW(), INTERVAL 30 DAY), NOW(), NOW())"
     )
     .insert_returning_id()
     .await?
@@ -325,7 +401,7 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
     .await?;
 
     let token = issue_token(user_id).await?;
-    let user = fetch_user(user_id).await?;
+    let user = fetch_self_user(user_id).await?;
     Ok(json_resp(
         StatusCode::CREATED,
         json!({
@@ -389,7 +465,7 @@ pub async fn login(request: Request) -> laravel::Result<Response> {
         ));
     }
     let token = issue_token(user.id).await?;
-    let full = fetch_user(user.id).await?;
+    let full = fetch_self_user(user.id).await?;
     Ok(Json(json!({
         "success": true,
         "message": "ورود با موفقیت انجام شد",
@@ -413,7 +489,10 @@ pub async fn profile(request: Request) -> laravel::Result<Response> {
     let Some(auth_user) = auth(&request).await? else {
         return Ok(unauthenticated());
     };
-    let user = fetch_user(auth_user.id).await?;
+    if !token_has_any_ability(auth_user.abilities.as_deref(), &["profile", "read"]) {
+        return Ok(forbidden_ability());
+    }
+    let user = fetch_self_user(auth_user.id).await?;
     Ok(Json(json!({"success": true, "data": user})).into_response())
 }
 
@@ -421,7 +500,10 @@ pub async fn legacy_user(request: Request) -> laravel::Result<Response> {
     let Some(auth_user) = auth(&request).await? else {
         return Ok(unauthenticated());
     };
-    let user = fetch_user(auth_user.id).await?;
+    if !token_has_any_ability(auth_user.abilities.as_deref(), &["profile", "read"]) {
+        return Ok(forbidden_ability());
+    }
+    let user = fetch_self_user(auth_user.id).await?;
     match user {
         Some(u) => Ok(Json(u).into_response()),
         None => Ok(unauthenticated()),
@@ -476,9 +558,9 @@ pub async fn providers_index(
     let se_like3 = search_like.clone();
     let se_like4 = search_like.clone();
     let rows = db::query!(
-        "SELECT u.id, u.first_name, u.last_name, u.photo, u.username, u.service_type, u.specialty, u.email, u.phone, u.city, u.district, CAST(u.lat AS CHAR) AS lat, CAST(u.lng AS CHAR) AS lng, u.state, u.address, u.country, u.zip_code, u.featured, u.preview_template, u.template_img, u.template_serial_number, DATE_FORMAT(u.feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, u.status, u.online_status, CAST(u.verification_link AS CHAR) AS verification_link, u.email_verified, DATE_FORMAT(u.created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(u.updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, u.subdomain_status, u.login_attempts, DATE_FORMAT(u.login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, u.template_name FROM users u WHERE u.status = 1 AND u.service_type IS NOT NULL AND ({st2} = '' OR u.service_type = {st2b}) AND ({pr2} = '' OR u.state = {pr2b}) AND ({ci2} = '' OR u.city = {ci2b}) AND ({di2} = '' OR u.district = {di2b}) AND ({se2} = '' OR u.first_name LIKE {se_like3} OR u.last_name LIKE {se_like4}) AND EXISTS (SELECT 1 FROM api_integrations ai WHERE ai.user_id = u.id AND ai.is_active = 1) ORDER BY u.id LIMIT {per_page} OFFSET {offset}"
+        "SELECT u.id, u.first_name, u.last_name, u.photo, u.username, u.service_type, u.specialty, u.city, u.district, CAST(u.lat AS CHAR) AS lat, CAST(u.lng AS CHAR) AS lng, u.state, u.address, u.country, u.zip_code, u.featured, u.preview_template, u.template_img, u.template_serial_number, DATE_FORMAT(u.feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, u.online_status, u.subdomain_status, u.template_name FROM users u WHERE u.status = 1 AND u.service_type IS NOT NULL AND ({st2} = '' OR u.service_type = {st2b}) AND ({pr2} = '' OR u.state = {pr2b}) AND ({ci2} = '' OR u.city = {ci2b}) AND ({di2} = '' OR u.district = {di2b}) AND ({se2} = '' OR u.first_name LIKE {se_like3} OR u.last_name LIKE {se_like4}) AND EXISTS (SELECT 1 FROM api_integrations ai WHERE ai.user_id = u.id AND ai.is_active = 1) ORDER BY u.id LIMIT {per_page} OFFSET {offset}"
     )
-    .select_as::<ProviderRow>()
+    .select_as::<PublicProviderRow>()
     .await?;
 
     let mut data = Vec::new();
@@ -491,9 +573,9 @@ pub async fn providers_index(
 
 pub async fn providers_show(Params(id): Params<i64>) -> laravel::Result<Response> {
     let row = db::query!(
-        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, CAST(verification_link AS CHAR) AS verification_link, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, login_attempts, DATE_FORMAT(login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, template_name FROM users WHERE id = {id} AND status = 1 AND service_type IS NOT NULL LIMIT 1"
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, online_status, subdomain_status, template_name FROM users WHERE id = {id} AND status = 1 AND service_type IS NOT NULL LIMIT 1"
     )
-    .select_one_as::<ProviderRow>()
+    .select_one_as::<PublicProviderRow>()
     .await?;
     let not_found = || {
         json_resp(
@@ -585,11 +667,11 @@ async fn weekday_for(date: &str) -> laravel::Result<Option<String>> {
     Ok(row.and_then(|r| r.d))
 }
 
-async fn provider_by_id(id: i64) -> laravel::Result<Option<ProviderRow>> {
+async fn provider_by_id(id: i64) -> laravel::Result<Option<PublicProviderRow>> {
     db::query!(
-        "SELECT id, first_name, last_name, photo, username, service_type, specialty, email, phone, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, status, online_status, CAST(verification_link AS CHAR) AS verification_link, email_verified, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS created_at, DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.000000Z') AS updated_at, subdomain_status, login_attempts, DATE_FORMAT(login_attempt_time, '%Y-%m-%d %H:%i:%s') AS login_attempt_time, template_name FROM users WHERE id = {id} AND status = 1 AND service_type IS NOT NULL LIMIT 1"
+        "SELECT id, first_name, last_name, photo, username, service_type, specialty, city, district, CAST(lat AS CHAR) AS lat, CAST(lng AS CHAR) AS lng, state, address, country, zip_code, featured, preview_template, template_img, template_serial_number, DATE_FORMAT(feature_time, '%Y-%m-%d %H:%i:%s') AS feature_time, online_status, subdomain_status, template_name FROM users WHERE id = {id} AND status = 1 AND service_type IS NOT NULL LIMIT 1"
     )
-    .select_one_as::<ProviderRow>()
+    .select_one_as::<PublicProviderRow>()
     .await
 }
 
@@ -801,6 +883,9 @@ pub async fn appointment_store(request: Request) -> laravel::Result<Response> {
     let Some(auth_user) = auth(&request).await? else {
         return Ok(unauthenticated());
     };
+    if !token_has_any_ability(auth_user.abilities.as_deref(), &["appointments:write", "write"]) {
+        return Ok(forbidden_ability());
+    }
     let input = request.parse::<ApiAppointmentInput>()?;
     let provider_raw = input.provider_id.clone().unwrap_or_default().trim().to_string();
     let category_raw = input.category_id.clone().unwrap_or_default().trim().to_string();
@@ -1198,6 +1283,9 @@ pub async fn my_appointments(
     let Some(auth_user) = auth(&request).await? else {
         return Ok(unauthenticated());
     };
+    if !token_has_any_ability(auth_user.abilities.as_deref(), &["appointments:read", "read"]) {
+        return Ok(forbidden_ability());
+    }
     let auth_id = auth_user.id;
     let customer = db::query!(
         "SELECT id, first_name, last_name, email, password FROM customers WHERE user_id = {auth_id} LIMIT 1"
@@ -1228,7 +1316,7 @@ pub async fn my_appointments(
         let cat_id = row.category_id;
         let mut value = serde_json::to_value(&row).unwrap_or_else(|_| json!({}));
         let provider = match provider_id {
-            Some(pid) => fetch_user(pid).await?,
+            Some(pid) => fetch_public_provider(pid).await?,
             None => None,
         };
         let category = category_json(cat_id).await?;
@@ -1271,5 +1359,62 @@ mod tests {
         let code = api_generate_tracking_code();
         assert!(code.starts_with("PR-"));
         assert_eq!(code.len(), 9);
+    }
+
+    #[test]
+    fn public_provider_row_omits_sensitive_fields_and_api_key() {
+        let provider = PublicProviderRow {
+            id: 42,
+            first_name: Some("Sara".into()),
+            last_name: Some("Ahmadi".into()),
+            photo: Some("p.jpg".into()),
+            username: Some("sara".into()),
+            service_type: Some("doctor".into()),
+            specialty: Some("dermatology".into()),
+            city: Some("Tehran".into()),
+            district: None,
+            lat: Some("35.6892".into()),
+            lng: Some("51.3890".into()),
+            state: Some("Tehran".into()),
+            address: None,
+            country: Some("Iran".into()),
+            zip_code: None,
+            featured: 1,
+            preview_template: 0,
+            template_img: None,
+            template_serial_number: 1,
+            feature_time: None,
+            online_status: 1,
+            subdomain_status: 0,
+            template_name: None,
+        };
+        let v = serde_json::to_value(&provider).unwrap();
+        let obj = v.as_object().unwrap();
+        assert!(!obj.contains_key("verification_link"));
+        assert!(!obj.contains_key("login_attempts"));
+        assert!(!obj.contains_key("login_attempt_time"));
+        assert!(!obj.contains_key("email"));
+        assert!(!obj.contains_key("phone"));
+
+        let integ = PublicApiIntegrationRow {
+            id: 1,
+            user_id: Some(42),
+            is_active: 1,
+            app_type: Some("doctor".into()),
+            settings: None,
+            created_at: None,
+            updated_at: None,
+        };
+        let iv = serde_json::to_value(&integ).unwrap();
+        assert!(!iv.as_object().unwrap().contains_key("api_key"));
+    }
+
+    #[test]
+    fn token_abilities_are_enforced() {
+        assert!(token_has_any_ability(Some(r#"["*"]"#), &["appointments:write"]));
+        assert!(token_has_any_ability(Some(r#"["appointments:read","profile"]"#), &["profile", "read"]));
+        assert!(!token_has_any_ability(Some(r#"["read"]"#), &["appointments:write", "write"]));
+        assert!(!token_has_any_ability(Some(r#"[]"#), &["profile", "read"]));
+        assert!(!token_has_any_ability(None, &["profile"]));
     }
 }

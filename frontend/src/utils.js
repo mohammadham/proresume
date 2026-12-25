@@ -1,5 +1,13 @@
+import DOMPurify from 'dompurify';
+import { safeHref } from './api';
+
 export function t(translations, key) {
   return (translations && translations[key]) || key;
+}
+
+/** Sanitize untrusted HTML strings before rendering with dangerouslySetInnerHTML. */
+export function sanitizeHtml(html) {
+  return DOMPurify.sanitize(String(html || ''));
 }
 
 /** `#RRGGBB` -> `{ r, g, b }` (fails safe to the theme default). */
@@ -17,29 +25,31 @@ export function rgba(baseColor, opacity) {
 }
 
 export function scrollTopSmooth() {
-  if (window.jQuery) {
-    window.jQuery('html, body').animate({ scrollTop: 0 }, 800);
-  } else {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/** Toastr shim so components stay identical to the jQuery era. */
+/** Toastr shim backed by Toast.jsx. */
 export const toast = {
   success: (msg) => window.toastr && window.toastr.success(msg),
   error: (msg) => window.toastr && window.toastr.error(msg),
+  info: (msg) => window.toastr && window.toastr.info(msg),
   warning: (msg) => window.toastr && window.toastr.warning(msg),
 };
 
 /**
- * Normalizes an absolute or app-relative URL against the Laravel base
- * (APP_URL may include a subdirectory like /proresume/). External links
- * (http/https/mailto/tel/#/protocol-relative) are returned untouched.
+ * Normalizes an absolute or app-relative URL against the app base.
+ * Blocks javascript:, data:, vbscript:, and protocol-relative // links.
  */
 export function resolveUrl(path, base) {
-  const p = String(path ?? '');
-  if (!p) return p;
-  if (/^(https?:|mailto:|tel:|javascript:|#|\/\/|data:)/i.test(p)) return p;
+  const p = String(path ?? '').trim();
+  if (!p) return '';
+  if (/[\u0000-\u001F\u007F]/.test(p) || /^(javascript:|data:|vbscript:|\/\/)/i.test(p)) {
+    return '#';
+  }
+  if (/^(https?:|mailto:|tel:|#)/i.test(p)) {
+    return safeHref(p);
+  }
   const b = String(base || '').replace(/\/$/, '');
-  return p.startsWith('/') ? `${b}${p}` : `${b}/${p}`;
+  const resolved = p.startsWith('/') ? `${b}${p}` : `${b}/${p}`;
+  return safeHref(resolved);
 }

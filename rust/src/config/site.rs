@@ -28,4 +28,29 @@ impl Site {
     pub fn asset(&self, path: &str) -> String {
         format!("{}/{}", self.base_url(), path.trim_start_matches('/'))
     }
+
+    /// Extract a trusted hostname from `WEBSITE_HOST` or `APP_URL` (never from request `Host`).
+    pub fn safe_host(&self) -> String {
+        fn clean_host(raw: &str) -> Option<String> {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let without_scheme = trimmed
+                .split_once("://")
+                .map(|(_, rest)| rest)
+                .unwrap_or(trimmed);
+            let authority = without_scheme.split('/').next().unwrap_or("");
+            let host = authority.split(':').next().unwrap_or("").trim();
+            if host.is_empty() || host.chars().any(char::is_whitespace) {
+                None
+            } else {
+                Some(host.to_ascii_lowercase())
+            }
+        }
+
+        clean_host(&self.website_host)
+            .or_else(|| clean_host(&self.url))
+            .unwrap_or_else(|| "localhost".to_string())
+    }
 }

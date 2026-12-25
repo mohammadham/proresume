@@ -2,8 +2,15 @@ use laravel::axum::http::header;
 use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 
+use crate::support::helpers;
+
 fn not_found() -> Response {
-    (StatusCode::NOT_FOUND, "Not Found").into_response()
+    (
+        StatusCode::NOT_FOUND,
+        [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")],
+        "Not Found",
+    )
+        .into_response()
 }
 
 fn mime_for(ext: &str) -> &'static str {
@@ -30,6 +37,71 @@ fn mime_for(ext: &str) -> &'static str {
         "txt" => "text/plain; charset=utf-8",
         "xml" => "application/xml",
         _ => "application/octet-stream",
+    }
+}
+
+/// Returns `true` for user-writable upload paths where inline HTML/SVG/script
+/// execution must be refused. Guards `front/img/membership/*` and all paths under
+/// `front/img/user/*` except read-only static template directories
+/// (`prevtemplate/`, `themes/`, `cv-templates/`, `vcard-templates/`).
+fn is_user_upload_path(rel: &str) -> bool {
+    let norm = rel.trim_start_matches('/').to_ascii_lowercase();
+    if norm.starts_with("front/img/membership/") {
+        return true;
+    }
+    if norm.starts_with("front/img/user/") {
+        if norm.starts_with("front/img/user/prevtemplate/")
+            || norm.starts_with("front/img/user/themes/")
+            || norm.starts_with("front/img/user/cv-templates/")
+            || norm.starts_with("front/img/user/vcard-templates/")
+        {
+            return false;
+        }
+        return true;
+    }
+    false
+}
+
+fn should_render_php_css(rel: &str, ext: &str, is_spa: bool) -> bool {
+    ext == "php" && !is_spa && !is_user_upload_path(rel)
+}
+
+struct AssetPolicy {
+    mime: &'static str,
+    cache_control: &'static str,
+    attachment: bool,
+}
+
+fn resolve_asset_policy(rel: &str, ext: &str, bytes: &[u8], is_spa: bool) -> AssetPolicy {
+    let cache_control = if is_spa && rel.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else if is_spa {
+        "public, max-age=3600"
+    } else {
+        "public, max-age=86400"
+    };
+
+    if !is_spa && is_user_upload_path(rel) {
+        if matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp") {
+            if let Some(detected_mime) = helpers::inspect_image_magic_bytes(bytes, true) {
+                return AssetPolicy {
+                    mime: detected_mime,
+                    cache_control,
+                    attachment: false,
+                };
+            }
+        }
+        return AssetPolicy {
+            mime: "application/octet-stream",
+            cache_control,
+            attachment: true,
+        };
+    }
+
+    AssetPolicy {
+        mime: mime_for(ext),
+        cache_control,
+        attachment: false,
     }
 }
 
@@ -69,10 +141,10 @@ fn render_php_css(raw: &str, color: &str) -> String {
 
 fn safe_rel(rel: &str) -> bool {
     !rel.is_empty()
-        && !rel.split('/').any(|part| part == ".." || part == ".")
         && !rel.contains('\\')
         && !rel.contains('\0')
         && !rel.starts_with('/')
+        && rel.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 async fn serve_file(root: &str, rel: &str, query: Option<&str>, is_spa: bool) -> Response {
@@ -86,7 +158,7 @@ async fn serve_file(root: &str, rel: &str, query: Option<&str>, is_spa: bool) ->
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    if ext == "php" {
+    if should_render_php_css(rel, &ext, is_spa) {
         let Ok(raw) = tokio::fs::read_to_string(&full).await else {
             return not_found();
         };
@@ -101,6 +173,7 @@ async fn serve_file(root: &str, rel: &str, query: Option<&str>, is_spa: bool) ->
             [
                 (header::CONTENT_TYPE, "text/css; charset=utf-8"),
                 (header::CACHE_CONTROL, "public, max-age=3600"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ],
             css,
         )
@@ -110,20 +183,29 @@ async fn serve_file(root: &str, rel: &str, query: Option<&str>, is_spa: bool) ->
     let Ok(bytes) = tokio::fs::read(&full).await else {
         return not_found();
     };
-    let mime = mime_for(&ext);
-    let cache = if is_spa {
-        "public, max-age=3600"
+    let policy = resolve_asset_policy(rel, &ext, &bytes, is_spa);
+    if policy.attachment {
+        (
+            [
+                (header::CONTENT_TYPE, policy.mime),
+                (header::CACHE_CONTROL, policy.cache_control),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::CONTENT_DISPOSITION, "attachment"),
+            ],
+            bytes,
+        )
+            .into_response()
     } else {
-        "public, max-age=86400"
-    };
-    (
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, cache),
-        ],
-        bytes,
-    )
-        .into_response()
+        (
+            [
+                (header::CONTENT_TYPE, policy.mime),
+                (header::CACHE_CONTROL, policy.cache_control),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes,
+        )
+            .into_response()
+    }
 }
 
 /// `/assets/{*path}` – theme assets from the PHP project's public/assets (read-only).
@@ -136,4 +218,74 @@ pub async fn serve(Params(path): Params<String>, request: Request) -> Response {
 pub async fn spa_asset(Params(path): Params<String>) -> Response {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/public/react");
     serve_file(root, &path, None, true).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_rel_rejects_empty_segments_and_traversal() {
+        assert!(safe_rel("front/img/user/avatar.png"));
+        assert!(!safe_rel(""));
+        assert!(!safe_rel("/front/img/user/avatar.png"));
+        assert!(!safe_rel("front/img/user//evil.html"));
+        assert!(!safe_rel("front//img/user/blogs/evil.svg"));
+        assert!(!safe_rel("front/img/user/"));
+        assert!(!safe_rel("front/img/user/../evil.html"));
+        assert!(!safe_rel("front/img/user/./evil.html"));
+        assert!(!safe_rel("front\\img\\user\\evil.html"));
+    }
+
+    #[test]
+    fn prevtemplate_is_exempt_while_user_uploads_are_guarded() {
+        assert!(!is_user_upload_path("front/img/user/prevtemplate/cv-3.svg"));
+        assert!(!is_user_upload_path("front/img/user/prevtemplate/vcard-11.svg"));
+        assert!(!is_user_upload_path("front/img/user/themes/theme1.jpg"));
+        assert!(!is_user_upload_path("front/img/user/cv-templates/cv1.png"));
+        assert!(!is_user_upload_path("front/img/user/vcard-templates/v1.png"));
+        assert!(is_user_upload_path("front/img/user/avatar.png"));
+        assert!(is_user_upload_path("front/img/user/portfolios/evil.svg"));
+        assert!(is_user_upload_path("front/img/user/blogs/payload.html"));
+        assert!(is_user_upload_path("front/img/user/vcards/card.svg"));
+        assert!(is_user_upload_path("front/img/user/cv/pic.png"));
+        assert!(is_user_upload_path("front/img/user/qr/code.png"));
+        assert!(is_user_upload_path("front/img/user/home_settings/hero.html"));
+        assert!(is_user_upload_path("front/img/user/watermark/wm.svg"));
+        assert!(is_user_upload_path("front/img/user/footer/badge.html"));
+        assert!(is_user_upload_path("front/img/membership/receipt.png"));
+    }
+
+    #[test]
+    fn upload_policy_blocks_inline_svg_php_and_spoofed_html_but_allows_prevtemplate_and_valid_png() {
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        let html = b"<!doctype html><script>alert(1)</script>";
+        let php = b"<?php echo $_GET['x']; ?>";
+        let png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+
+        let exempt = resolve_asset_policy("front/img/user/prevtemplate/cv-3.svg", "svg", svg, false);
+        assert_eq!(exempt.mime, "image/svg+xml");
+        assert!(!exempt.attachment);
+
+        let user_svg = resolve_asset_policy("front/img/user/portfolios/evil.svg", "svg", svg, false);
+        assert_eq!(user_svg.mime, "application/octet-stream");
+        assert!(user_svg.attachment);
+
+        assert!(!should_render_php_css("front/img/user/watermark/shell.php", "php", false));
+        assert!(should_render_php_css("front/css/style-base-color.php", "php", false));
+        let user_php = resolve_asset_policy("front/img/user/watermark/shell.php", "php", php, false);
+        assert_eq!(user_php.mime, "application/octet-stream");
+        assert!(user_php.attachment);
+
+        let spoofed_png = resolve_asset_policy("front/img/user/blogs/fake.png", "png", html, false);
+        assert_eq!(spoofed_png.mime, "application/octet-stream");
+        assert!(spoofed_png.attachment);
+
+        let valid_png = resolve_asset_policy("front/img/user/blogs/good.png", "png", &png, false);
+        assert_eq!(valid_png.mime, "image/png");
+        assert!(!valid_png.attachment);
+
+        let spa_bundle = resolve_asset_policy("assets/index-DqjzznKl.js", "js", b"console.log(1)", true);
+        assert_eq!(spa_bundle.cache_control, "public, max-age=31536000, immutable");
+    }
 }

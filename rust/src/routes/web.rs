@@ -1,3 +1,4 @@
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{admin_cms, admin_crud, admin_crud_more, admin_panel, admin_roles, appointments_front, assets, auth, checkout, cron, domains, extras, front_api, gateway_plugins, gateways, microsite, misc, ops, seo, spa, user_appointments, user_crud, user_crud_more, user_integrations, user_panel, user_seo, user_themes};
@@ -22,8 +23,12 @@ pub fn routes(route: &mut Router) {
     route.get("/membership/trial/success", spa::serve);
     route.get("/membership/offline/success", spa::serve);
     route.get("/login", spa::serve);
-    route.post("/login", checkout::login);
+    // --- PART 1 AUTH & THROTTLE ---
+    route
+        .post("/login", checkout::login)
+        .middleware(Throttle::per_minute(10).bucket("web-login"));
     route.get("/user/logout", auth::logout);
+    route.post("/user/logout", auth::logout);
     route.prefix("/user").group(|route| {
         route.get("/dashboard", user_panel::dashboard);
         route.get("/profile", user_panel::profile_form);
@@ -113,10 +118,16 @@ pub fn routes(route: &mut Router) {
     });
     route.get("/password/reset", spa::serve);
     route.get("/password/reset/{token}/email/{email}", spa::serve);
-    route.post("/password/email", auth::send_reset_link);
-    route.post("/password/reset", auth::reset_password);
+    route
+        .post("/password/email", auth::send_reset_link)
+        .middleware(Throttle::per_minute(5).bucket("password-email"));
+    route
+        .post("/password/reset", auth::reset_password)
+        .middleware(Throttle::per_minute(10).bucket("password-reset"));
     route.get("/forgot", spa::serve);
-    route.post("/forgot", auth::send_reset_link);
+    route
+        .post("/forgot", auth::send_reset_link)
+        .middleware(Throttle::per_minute(5).bucket("password-email"));
     route.get("/subcheck", cron::subcheck);
     route.get("/check-payment", cron::check_payment);
 
@@ -124,7 +135,9 @@ pub fn routes(route: &mut Router) {
     route.get("/admin", admin_panel::login_form);
     route.prefix("/admin").group(|route| {
         route.get("/login", admin_panel::login_form);
-        route.post("/login", admin_panel::login_submit);
+        route
+            .post("/login", admin_panel::login_submit)
+            .middleware(Throttle::per_minute(8).bucket("admin-login"));
         route.get("/logout", admin_panel::logout);
         route.get("/dashboard", admin_panel::dashboard);
         route.get("/register-user", admin_panel::users_list);
@@ -200,7 +213,9 @@ pub fn routes(route: &mut Router) {
     route.post("/subscribe", front_api::subscribe);
     route.post("/coupon", front_api::coupon_web);
     route.post("/payment/instructions", front_api::payment_instructions);
-    route.post("/admin/contact-msg", misc::contact_web);
+    route
+        .post("/admin/contact-msg", misc::contact_web)
+        .middleware(Throttle::per_minute(5).bucket("admin-contact"));
     route.post("/push", misc::push_store);
     route.get("/register/mode/{mode}/verify/{token}", misc::verify_email);
     route.get("/register/verify/{token}", misc::verify_email_legacy);
@@ -226,6 +241,15 @@ pub fn routes(route: &mut Router) {
     no_csrf(route.get("/mellat/success", gateways::mellat_success));
     no_csrf(route.post("/mellat/success", gateways::mellat_success));
     route.get("/mellat/cancel/membership", gateways::mellat_cancel);
+    // --- PART 2 GATEWAYS ---
+    route.get("/stripe/success", gateways::stripe_success);
+    route.get("/stripe/cancel/membership", gateways::stripe_cancel);
+    no_csrf(route.post("/stripe/webhook", gateways::stripe_webhook));
+    route.get("/paypal/success", gateways::paypal_success);
+    route.get("/paypal/cancel/membership", gateways::paypal_cancel);
+    no_csrf(route.get("/iyzico/success", gateways::iyzico_success));
+    no_csrf(route.post("/iyzico/success", gateways::iyzico_success));
+    route.get("/iyzico/cancel/membership", gateways::iyzico_cancel);
     // ---------- Pluggable gateways: BalePay, Card-to-Card, Crypto ----------
     route.get("/api/gateways/plugins", gateway_plugins::api_plugins_list);
     no_csrf(route.get("/balepay/success", gateway_plugins::balepay_success));
@@ -239,12 +263,8 @@ pub fn routes(route: &mut Router) {
 
     route.get("/enamad/status", misc::enamad_status);
     route.get("/enamad/logo", misc::enamad_logo);
-    route
-        .post("/enamad/verify", misc::enamad_verify)
-        .without_middleware::<laravel::http::middleware::PreventRequestForgery>();
-    route
-        .post("/enamad/verify/manual", misc::enamad_verify)
-        .without_middleware::<laravel::http::middleware::PreventRequestForgery>();
+    route.post("/enamad/verify", misc::enamad_verify);
+    route.post("/enamad/verify/manual", misc::enamad_verify);
 
     // ---------- Shared site assets, service worker, previews and language switch ----------
     route.get("/sw.js", misc::service_worker_js);
@@ -264,10 +284,14 @@ pub fn routes(route: &mut Router) {
         route.get("/home", front_api::home);
         route.get("/pricing", front_api::pricing);
         route.get("/register/{status}/{id}", front_api::step1);
-        route.post("/register", front_api::register);
+        route
+            .post("/register", front_api::register)
+            .middleware(Throttle::per_minute(10).bucket("front-register"));
         route.get("/check-username/{username}", front_api::check_username);
         route.get("/checkout-summary", front_api::checkout_summary);
-        route.post("/membership-checkout", checkout::membership_checkout);
+        route
+            .post("/membership-checkout", checkout::membership_checkout)
+            .middleware(Throttle::per_minute(10).bucket("membership-checkout"));
         route.post("/coupon", front_api::coupon);
         route.post("/payment-instructions", front_api::payment_instructions);
         route.get("/blogs", front_api::blogs);
@@ -290,16 +314,22 @@ pub fn routes(route: &mut Router) {
     route.get("/{username}/cv/{id}", microsite::cv);
     route.get("/{username}/appointment", appointments_front::booking_page);
     route.get("/{username}/appointment/slots", appointments_front::booking_slots);
-    route.post("/{username}/appointment/book", appointments_front::booking_submit);
+    route
+        .post("/{username}/appointment/book", appointments_front::booking_submit)
+        .middleware(Throttle::per_minute(10).bucket("appointment-book"));
     route.get("/{username}/appointment/receipt/{code}", appointments_front::booking_receipt);
-    route.get("/{username}/appointment/track", appointments_front::booking_track);
+    route
+        .get("/{username}/appointment/track", appointments_front::booking_track)
+        .middleware(Throttle::per_minute(20).bucket("appointment-track"));
     route.post("/{username}/appointment/cancel", appointments_front::booking_cancel);
     route.get("/{username}/llms.txt", user_seo::microsite_llms_txt);
     route.get("/{username}/blogs", microsite::blogs);
     route.get("/{username}/services", extras::microsite_services);
     route.get("/{username}/portfolios", extras::microsite_portfolios);
     route.get("/{username}/contact", microsite::contact_form);
-    route.post("/{username}/contact", microsite::contact_submit);
+    route
+        .post("/{username}/contact", microsite::contact_submit)
+        .middleware(Throttle::per_minute(5).bucket("tenant-contact"));
     route.get("/{username}", microsite::profile);
 
     route.fallback(async || laravel::abort(404));

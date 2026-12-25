@@ -54,5 +54,22 @@ pub async fn ensure_schema() -> laravel::Result<()> {
     .statement()
     .await?;
 
+    // --- PART 1 MIGRATIONS ---
+    db::query!(
+        "ALTER TABLE users
+            ADD COLUMN IF NOT EXISTS verification_expires_at DATETIME NULL,
+            ADD COLUMN IF NOT EXISTS locked_until DATETIME NULL"
+    )
+    .statement()
+    .await?;
+
+    db::query!(
+        "ALTER TABLE memberships
+            ADD COLUMN IF NOT EXISTS expiry_notified_at DATETIME NULL,
+            ADD COLUMN IF NOT EXISTS reminder_notified_at DATETIME NULL"
+    )
+    .statement()
+    .await?;
+
     Ok(())
 }

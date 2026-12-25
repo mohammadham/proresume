@@ -453,3 +453,48 @@
 - **اصلاحات تست E2E زنده (`admin` 20/20 و `user` 25/25):**
   - `rust/src/http/handlers/admin_panel.rs` و `rust/src/http/handlers/user_panel.rs`: قرار دادن جدول `Recent Memberships` داخل `<div class="table-wrap">` برای حذف کامل سرریز افقی موبایل (`390×844`).
   - `rust/src/support/ssr.rs`: افزودن `white-space:nowrap` به `.badge` تا برچسب‌های `Auto Verify` / `Manual Review` دوخطی نشوند.
+
+## ۴۴. سخت‌سازی امنیتی هسته، احراز هویت، دارایی‌ها، API v1 و کران‌جاب‌ها (Part 1)
+- **هدرهای امنیتی سراسری، CORS و پیکربندی محیط (`rust/src/app.rs`, `rust/src/config/cors.rs`, `rust/.env.example`):**
+  - افزودن میان‌افزار سراسری `ExtraSecurityHeaders` برای درج `Referrer-Policy: strict-origin-when-cross-origin`، `Permissions-Policy: camera=(), microphone=(), geolocation=()`، `Content-Security-Policy-Report-Only` و `Strict-Transport-Security` (در حالت `https://`).
+  - جایگزینی `Allowed::Any` در `cors.rs` با `parse_allowed_origins` مبتنی بر `CORS_ALLOWED_ORIGINS` (پشتیبانی از لیست مبدأها یا `*` و پیش‌فرض `APP_URL` + `127.0.0.1:8010` / `localhost:8010`).
+  - به‌روزرسانی `rust/.env.example`: فعال‌سازی `SESSION_ENCRYPT=true` و مستندسازی `APP_KEY`، `CORS_ALLOWED_ORIGINS`، `CRON_SECRET` و `NOWPAYMENTS_IPN_SECRET`.
+- **احراز هویت، ریت‌لیمیت و مهاجرت اسکیما (`rust/src/http/handlers/auth.rs`, `rust/src/routes/web.rs`, `rust/src/routes/api.rs`, `rust/src/support/migrations.rs`):**
+  - ضدشمارش ایمیل (Anti-enumeration) در `POST /password/email` و `POST /forgot`: بازگرداندن پیام موفقیت یکسان حتی در نبود کاربر یا خطای SMTP.
+  - پاک‌سازی `locked_until = NULL` و `login_attempts = 0` در `POST /password/reset` بدون تغییر اجباری `status = 1` (حفظ مسدودیت‌های اعمال‌شده توسط ادمین).
+  - افزودن `POST /user/logout` کنار `GET /user/logout` و اعمال محدودیت نرخ (`Throttle`) روی مسیرهای حساس وب و API (`POST /login`، `/admin/login`، `/password/email`، `/forgot`، `/password/reset`، `/admin/contact-msg`، `/api/front/register`، `/api/front/membership-checkout`، `/{username}/appointment/book`، `/{username}/appointment/track`، `/{username}/contact`، `/api/v1/register` و `/api/v1/login`).
+  - افزودن مهاجرت ایمن `ensure_schema()` در `migrations.rs` برای ستون‌های `users.verification_expires_at`، `users.locked_until`، `memberships.expiry_notified_at` و `memberships.reminder_notified_at`.
+- **سخت‌سازی تأیید ایمیل و ایناماد (`rust/src/http/handlers/misc.rs`, `rust/src/config/site.rs`):**
+  - تبدیل تأیید ایمیل به فرآیند اتمیک و یک‌بارمصرف (`verification_link = NULL`, `verification_expires_at = NULL`, بررسی `email_verified = 0` و انقضا)، حذف ورود خودکار در `mode = online` و هدایت یکپارچه به `/login` با فلش مناسب.
+  - بازگرداندن محافظت CSRF به `POST /enamad/verify` و `POST /enamad/verify/manual`، الزامی‌کردن نشست فعال ادمین (`admins.status = 1`) با `require_active_admin` و استفاده از `site.safe_host()` (استخراج دامنه معتبر از `WEBSITE_HOST`/`APP_URL`) به‌جای هدر غیرمعتبر `Host`.
+- **رفع نشت اطلاعات عمومی و سخت‌سازی توکن در REST API v1 (`rust/src/http/handlers/api_v1.rs`, `rust/src/support/rows.rs`):**
+  - افزودن `PublicProviderRow` و `PublicApiIntegrationRow` برای حذف کامل `api_key`، `verification_link`، `login_attempts`، `login_attempt_time`، `email` و `phone` از خروجی مسیرهای عمومی ارائه‌دهندگان و نوبت‌های من (در کنار `SelfUserRow` برای پروفایل کاربر احراز هویت‌شده).
+  - اعمال انقضای ۳۰ روزه هنگام صدور توکن، الزام `u.status = 1` و `expires_at` در `auth()`، به‌روزرسانی throttled ستون `last_used_at` و کنترل `abilities` توکن (`profile`/`read`, `appointments:read`/`read`, `appointments:write`/`write`) با پاسخ `403`.
+- **امنیت سرو دارایی‌ها و فایل‌های آپلودی (`rust/src/http/handlers/assets.rs`):**
+  - سخت‌سازی `safe_rel` برای رد سگمنت‌های خالی (`//` یا `/` پایانی)، `.`، `..`، `\` و `\0`.
+  - جداسازی مسیرهای آپلود کاربر (`front/img/membership/*` و `front/img/user/*` به‌جز پوشه‌های ایستا `prevtemplate/`، `themes/`، `cv-templates/`، `vcard-templates/`): منع اجرای تبدیل PHP-به-CSS روی آپلودها، بررسی `magic bytes` تصاویر واقعی، افزودن `X-Content-Type-Options: nosniff` و سرو فایل‌های غیرتصویری/جعلی (مانند `.svg`، `.html`، `.php`) با `Content-Type: application/octet-stream` و `Content-Disposition: attachment`.
+- **سخت‌سازی کران‌جاب‌ها و ابزارهای کمکی (`rust/src/http/handlers/cron.rs`, `rust/src/support/helpers.rs`):**
+  - محافظت از `GET /subcheck` و `GET /check-payment` با `CRON_SECRET` (مقایسه زمان‌ثابت در هدر `Bearer` یا `?secret=`) و محدودشدن به IP لوپ‌بک (`127.0.0.1`/`::1`) در نبود سکرت؛ همچنین جلوگیری از ارسال تکراری ایمیل‌های انقضا/یادآوری با ستون‌های `expiry_notified_at` و `reminder_notified_at`.
+  - افزودن توابع امنیتی در `helpers.rs`: `safe_http_url`، `inspect_image_magic_bytes`، `normalize_hex_color`، `constant_time_eq`، سخت‌سازی `is_valid_email`، پشتیبانی فارسی در `cookie_consent` و تکمیل لیست `is_reserved_slug`.
+- **تأیید و تست واحد:** اجرای `cargo test --lib` بدون خطا و با حفظ کامل فایل‌های PHP اصلی: **65 passed; 0 failed** (افزودن ۱۶ تست واحد جدید).
+
+
+## ۴۵. سخت‌سازی و تکمیل چک‌اوت، درگاه‌های بین‌المللی و افزونه‌ای، استعلام/بازپرداخت و API عمومی (Part 2)
+- **سخت‌سازی چک‌اوت و ورود وب (`rust/src/http/handlers/checkout.rs`):**
+  - اجرای اتمیک تمام درج‌های `store()` داخل `db::transaction` همراه با ثبت `verification_expires_at` (۲۴ ساعت)، بررسی `FOR UPDATE` تداخل نام‌کاربری/ایمیل با پاسخ صریح `409 Conflict` و ارسال ایمیل تأیید/فاکتور کاملاً پس از commit (بدون نگه‌داشتن قفل MariaDB روی I/O).
+  - مسدودسازی دورزدن trial/رایگان/تاریخ/قیمت: بررسی `status == "1"` و `is_trial == "1"` در `validate_package_eligibility`، محاسبه سروربه‌سرور `start_date`/`expire_date`/`is_trial`/`trial_days` در `compute_membership_dates` و نادیده‌گرفتن کامل قیمت و تاریخ ارسالی کلاینت.
+  - رفع دورزدن کوپن بین‌پکیجی: بازخوانی رکورد `coupons` از دیتابیس هنگام `membership_checkout`، کنترل `total_uses < max` (مگر `999999`)، عضویت `package.id` در `coupon.packages`، بازه `start_date..=end_date` با `today_ymd` و محاسبه/سقف‌گذاری تخفیف روی `package.price` از طریق `compute_coupon_discount` (با پاک‌سازی سشن و پاسخ ۴۲۲ در عدم انطباق).
+  - پشتیبانی از `password_hash` ذخیره‌شده در سشن `data` (ساخته‌شده در `front_api::register` بدون نگهداری رمز خام) در کنار اعتبارسنجی رمز فرم (`resolve_checkout_password`).
+  - تفکیک مسدودیت ادمین (`status = 0`) از قفل موقت ۱۵ دقیقه‌ای ورود (`locked_until`) در `checkout::login` (`evaluate_login_precheck`).
+- **درگاه‌های بین‌المللی و ایرانی + استعلام، بازپرداخت و تطبیق (`rust/src/http/handlers/gateways.rs`, `rust/src/http/handlers/cron.rs`, `rust/src/routes/web.rs`):**
+  - پیاده‌سازی کامل **Stripe** (`initiate_stripe`, `stripe_success`, `stripe_cancel`, `stripe_webhook` با بررسی زمان‌ثابت امضای `stripe-signature` در بازه زمانی معتبر و کنترل دقیق مبلغ در واحد خرد ارز)، **PayPal** (`initiate_paypal`, `paypal_success`, `paypal_cancel` روی REST v2 Orders) و **Iyzico** (`initiate_iyzico`, `iyzico_success`, `iyzico_cancel` با امضای `IYZWS`) و ثبت مسیرهای آن‌ها در `web.rs` (`// --- PART 2 GATEWAYS ---`).
+  - اعمال `amount_ok_strict` روی درگاه‌های زیبال، آیدی‌پی، نکست‌پی، پی‌آی‌آر و استرایپ؛ سخت‌سازی `mellat_success` با قفل ردیف پیش از ثبت `sale_order_id`/`sale_reference_id` و اجرای `bpSettleRequest` پس از `bpVerifyRequest == "0"`.
+  - پیاده‌سازی `inquiry()` (پشتیبانی از ZarinPal، Zibal، IDPay، Mellat شامل کنترل نبود شناسه با `awaiting_callback` و اجرای `bpSettleRequest`، NOWPayments، Stripe، PayPal و Iyzico)، `refund()` (ZarinPal، Zibal، Mellat و Stripe) و `reconcile_pending_transactions()` متصل به `cron::check_payment` (`GET /check-payment`).
+- **درگاه‌های افزونه‌ای: بله‌پی، کارت‌به‌کارت و کریپتو (`rust/src/http/handlers/gateway_plugins.rs`):**
+  - **NOWPayments (`nowpayments_ipn`):** بررسی امضای `x-nowpayments-sig` به‌صورت زمان‌ثابت روی JSON مرتب‌شده با کلیدهای کانونیکال (HMAC-SHA512)، کنترل `actually_paid >= price_amount` و تطابق مبلغ، قفل `FOR UPDATE` و اعطای عضویت با `grant_purchase_core()` + ارسال ایمیل پس از تراکنش.
+  - **بله‌پی (`balepay_success`):** تأیید سروربه‌سرور، کنترل `amount_ok_strict` و صدور عضویت از طریق `grant_purchase()`.
+  - **کارت‌به‌کارت (`c2c_page`, `c2c_submit`, `admin_c2c_decision`):** الزام مالکیت `c2c_tx_id` سشن یا `user_id` احراز هویت‌شده (`is_c2c_authorized`) و قفل اتمیک `SELECT ... FOR UPDATE` در `admin_c2c_decision` برای انتقال وضعیت به `'processing'` (تأیید) یا `'failed'` + `payload = NULL` (رد)، بازگردانی وضعیت به `'pending_review'` در خطای `grant_purchase_core()` و ارسال ایمیل فاکتور بیرون از تراکنش.
+- **اصلاحات API عمومی SPA (`rust/src/http/handlers/front_api.rs`):**
+  - مسدودسازی نام‌های کاربری رزروشده با `helpers::is_reserved_slug` در `register` و `check_username`؛ فعال‌سازی `misc::recaptcha_ok` واقعی در `register`؛ ذخیره `password_hash` به‌جای رمز خام در سشن `data`.
+  - اصلاح نگاشت ویژگی `Experience` در پکیج‌ها به `number_of_job_expriences` به‌جای `number_of_skills`؛ اعمال سقف `per_page <= 50` در `users`؛ قالب‌بندی شمسی تاریخ‌های `start_date`/`expire_date` و «نامحدود» در `checkout_summary` برای `lang == "fa"` (`format_checkout_date`)؛ و محدودسازی `?redirect=` در `change_language` به مسیرهای نسبی هم‌مبدأ (`safe_redirect_path`).
+- **تأیید و تست واحد:** اجرای `cargo test --lib` بدون خطا و هشدار و با دست‌نخورده‌ماندن کامل فایل‌های PHP اصلی (`app/`, `resources/`, `orginal/`, `updater/`): **78 passed; 0 failed; 0 warnings** (افزودن ۱۳ تست واحد جدید در `checkout.rs`, `gateways.rs`, `gateway_plugins.rs` و `front_api.rs`).
