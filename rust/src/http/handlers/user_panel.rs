@@ -66,7 +66,7 @@ async fn require_user(session: &Session, site: &Site) -> Result<UserRow, Respons
     };
     let row = db::query!(
         "SELECT id, first_name, last_name, username, email, phone, city, state, country, address, online_status, password \
-         FROM users WHERE id = {uid} LIMIT 1"
+         FROM users WHERE id = {uid} AND status = 1 LIMIT 1"
     )
     .select_one_as::<UserRow>()
     .await

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import DOMPurify from 'dompurify';
 import { api, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
@@ -104,7 +105,9 @@ export function Checkout() {
       .then((d) => {
         if (d.status === 'success') {
           window.toastr && window.toastr.success(t('Coupon applied successfully'));
-          window.location.reload();
+          fetch(api('/api/front/checkout-summary'), { credentials: 'same-origin' })
+            .then((r2) => r2.json())
+            .then((summary) => setPage(summary));
         } else {
           window.toastr && window.toastr.warning(d.status);
         }
@@ -187,7 +190,6 @@ export function Checkout() {
         <div className="pr-container">
           <form ref={formRef} onSubmit={submit} encType="multipart/form-data" id="my-checkout-form">
             <input type="hidden" name="username" value={page.username} />
-            <input type="hidden" name="password" value={page.password} />
             <input type="hidden" name="package_type" value={page.status} />
             <input type="hidden" name="email" value={page.email} />
             <input type="hidden" name="price" value={page.status === 'trial' ? 0 : pkg.price - page.coupon_amount} />
@@ -316,7 +318,7 @@ export function Checkout() {
 
                 {instructions && (
                   <div style={{ marginBottom: 16 }}>
-                    <div className="pr-prose" dangerouslySetInnerHTML={{ __html: instructions.instructions || '' }} />
+                    <div className="pr-prose" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(instructions.instructions || '') }} />
                     {instructions.description != null && <p className="pr-prose">{instructions.description}</p>}
                     {instructions.is_receipt === 1 && (
                       <div className="pr-field">

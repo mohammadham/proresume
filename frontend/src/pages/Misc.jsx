@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import DOMPurify from 'dompurify';
 import { api, routeUrl, csrfHeader } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
@@ -215,7 +216,7 @@ export function DynamicPage() {
       <section className="pr-section">
         <div className="pr-container">
           <div className="pr-card pr-prose summernote-content">
-            <div dangerouslySetInnerHTML={{ __html: page.page.body || '' }} />
+            <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(page.page.body || '') }} />
           </div>
         </div>
       </section>

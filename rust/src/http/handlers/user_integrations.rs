@@ -73,7 +73,7 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
     let row = db::query!(
         "SELECT id, first_name, last_name, service_type, specialty, state, city, district, address, \
                 CAST(lat AS DOUBLE) AS lat, CAST(lng AS DOUBLE) AS lng \
-         FROM users WHERE id = {uid} LIMIT 1"
+         FROM users WHERE id = {uid} AND status = 1 LIMIT 1"
     )
     .select_one_as::<SessionUserRow>()
     .await

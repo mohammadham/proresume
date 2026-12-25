@@ -91,7 +91,7 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
         return Err(Redirect::to(&format!("{}/login", site.base_url())).into_response());
     };
     let row = db::query!(
-        "SELECT id, username, first_name, last_name FROM users WHERE id = {uid} LIMIT 1"
+        "SELECT id, username, first_name, last_name FROM users WHERE id = {uid} AND status = 1 LIMIT 1"
     )
     .select_one_as::<SessionUserRow>()
     .await

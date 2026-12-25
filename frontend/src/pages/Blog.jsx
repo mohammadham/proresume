@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import DOMPurify from 'dompurify';
 import { api, routeUrl, absoluteUrl } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
@@ -129,7 +130,7 @@ export function BlogDetails() {
               <h2 style={{ margin: '0 0 18px', fontSize: 'clamp(1.5rem, 2.5vw, 2rem)', fontWeight: 800, color: '#0f172a' }}>
                 {blog.title}
               </h2>
-              <div className="pr-prose summernote-content" dangerouslySetInnerHTML={{ __html: blog.content || '' }} />
+              <div className="pr-prose summernote-content" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(blog.content || '') }} />
 
               <div className="pr-share-row">
                 <strong style={{ fontSize: '0.9rem' }}>{t('Share')}</strong>

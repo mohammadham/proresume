@@ -1,10 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { absoluteUrl, routeUrl } from '../api';
 import { scrollTopSmooth, rgba } from '../utils';
 import { useBootstrap } from '../store-hooks';
 import { Header } from './Header';
 import { Footer } from './Footer';
+import { ToastContainer } from './Toast';
+import { WhatsAppWidget } from './WhatsAppWidget';
 
 function DefaultBreadcrumb() {
   return (
@@ -37,36 +39,50 @@ export function Breadcrumbs({ title, link }) {
 
 function CookieConsent() {
   const { data } = useBootstrap();
-  const [visible, setVisible] = React.useState(false);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
     setVisible(document.cookie.split('; ').indexOf('laravel_cookie_consent=1') === -1);
   }, []);
   if (!visible) return null;
   const cc = (data.bs && data.bs.cookie_consent) || {};
   return (
-    <div className="js-cookie-consent cookie-consent fixed bottom-0 inset-x-0 pb-2">
-      <div className="max-w-7xl mx-auto px-6">
-        <div className="p-2 rounded-lg bg-yellow-100">
-          <div className="flex items-center justify-between flex-wrap">
-            <div className="w-0 flex-1 items-center hidden md:inline">
-              <p className="ml-3 text-black cookie-consent__message">{cc.message}</p>
-            </div>
-            <div className="mt-2 flex-shrink-0 w-full sm:mt-0 sm:w-auto">
-              <button
-                className="js-cookie-consent-agree cookie-consent__agree cursor-pointer flex items-center justify-center px-4 py-2 rounded-md text-sm font-medium text-yellow-800 bg-yellow-400 hover:bg-yellow-300"
-                onClick={() => {
-                  const date = new Date();
-                  date.setTime(date.getTime() + 365 * 24 * 60 * 60 * 1000);
-                  document.cookie = `laravel_cookie_consent=1;expires=${date.toUTCString()};path=/`;
-                  setVisible(false);
-                }}
-              >
-                {cc.agree}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+    <div
+      role="region"
+      aria-label="Cookie consent"
+      style={{
+        position: 'fixed',
+        bottom: 16,
+        insetInline: 16,
+        zIndex: 1020,
+        maxWidth: 720,
+        marginInline: 'auto',
+        background: '#0f172a',
+        color: '#f8fafc',
+        borderRadius: 16,
+        padding: '14px 18px',
+        boxShadow: '0 20px 44px -12px rgba(15,23,42,0.45)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 16,
+        flexWrap: 'wrap',
+      }}
+    >
+      <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5, flex: '1 1 220px' }}>
+        {cc.message || 'This site uses cookies to improve your experience.'}
+      </p>
+      <button
+        type="button"
+        className="pr-btn pr-btn-primary"
+        onClick={() => {
+          const date = new Date();
+          date.setTime(date.getTime() + 365 * 24 * 60 * 60 * 1000);
+          document.cookie = `laravel_cookie_consent=1;expires=${date.toUTCString()};path=/;SameSite=Lax`;
+          setVisible(false);
+        }}
+      >
+        {cc.agree || 'Allow cookies'}
+      </button>
     </div>
   );
 }
@@ -214,42 +230,31 @@ function OfferTimer({ endDate, endTime }) {
 function WhatsAppButton() {
   const { data } = useBootstrap();
   const wa = (data.bs && data.bs.whatsapp) || {};
-  const [ready, setReady] = React.useState(false);
-  useEffect(() => {
-    if (wa.enabled && window.jQuery && window.jQuery.fn.floatingWhatsApp) {
-      window.jQuery('#WAButton').floatingWhatsApp({
-        phone: wa.number,
-        headerTitle: wa.header_title,
-        popupMessage: wa.popup_message,
-        showPopup: wa.popup === 1,
-        buttonImage: `<img src="${absoluteUrl('assets/front/img/whatsapp.svg')}" />`,
-        position: 'right',
-      });
-      setReady(true);
-    }
-  }, [wa.enabled]);
-  return <div id="WAButton" />;
+  if (!wa.enabled || !wa.number) return null;
+  return <WhatsAppWidget wa={wa} />;
 }
 
 function TawkTo() {
   const { data } = useBootstrap();
   const tawk = (data.bs && data.bs.tawkto) || {};
   useEffect(() => {
-    if (tawk.enabled && tawk.script) {
-      const holder = document.createElement('div');
-      holder.innerHTML = tawk.script;
-      Array.from(holder.querySelectorAll('script')).forEach((old) => {
-        const s = document.createElement('script');
-        Array.from(old.attributes).forEach((a) => s.setAttribute(a.name, a.value));
-        s.innerHTML = old.innerHTML;
-        document.body.appendChild(s);
-      });
-    }
-  }, [tawk.enabled]);
+    if (!tawk.enabled || !tawk.script) return undefined;
+    const match = String(tawk.script).match(/https:\/\/embed\.tawk\.to\/[A-Za-z0-9/_-]+/);
+    if (!match) return undefined;
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = match[0];
+    s.crossOrigin = 'anonymous';
+    document.body.appendChild(s);
+    return () => s.remove();
+  }, [tawk.enabled, tawk.script]);
   return null;
-}export function Layout({ title, breadcrumbTitle, breadcrumbLink, showBreadcrumb = true, children }) {
+}
+
+export function Layout({ title, breadcrumbTitle, breadcrumbLink, showBreadcrumb = true, children }) {
   const { data, t } = useBootstrap();
   const location = useLocation();
+  const [showTop, setShowTop] = useState(false);
   const bs = data.bs || {};
   const rtl = data.rtl === 1;
   const isHome = location.pathname === '/' || location.pathname === routeUrl('/');
@@ -258,36 +263,48 @@ function TawkTo() {
     document.documentElement.lang = data.lang || 'en';
     document.documentElement.dir = rtl ? 'rtl' : 'ltr';
     document.title = `${bs.website_title || ''}${title ? ` - ${t(title)}` : ''}`;
-  }, [data.lang, rtl, title]);
+  }, [data.lang, rtl, title, bs.website_title]);
 
   useEffect(() => {
     scrollTopSmooth();
   }, [location.pathname]);
 
+  useEffect(() => {
+    const onScroll = () => setShowTop(window.scrollY > 600);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   return (
     <React.Fragment>
+      <a href="#main-content" style={{ position: 'absolute', left: -9999 }} className="pr-skip-link">
+        Skip to content
+      </a>
       <Header />
       {showBreadcrumb && !isHome && (breadcrumbTitle ? <Breadcrumbs title={breadcrumbTitle} link={breadcrumbLink} /> : <DefaultBreadcrumb />)}
-      {children}
+      <main id="main-content">
+        {children}
+      </main>
       <Footer />
-      <a
-        href="#"
-        className="back-to-top"
-        onClick={(e) => { e.preventDefault(); scrollTopSmooth(); }}
-        style={{ display: 'none' }}
-        ref={(el) => {
-          if (!el) return;
-          const onScroll = () => { el.style.display = window.scrollY > 600 ? 'block' : 'none'; };
-          window.addEventListener('scroll', onScroll);
-          onScroll();
-        }}
-      >
-        <i className="fas fa-angle-up" />
-      </a>
+      {showTop && (
+        <button
+          type="button"
+          className="back-to-top"
+          aria-label="Back to top"
+          onClick={() => scrollTopSmooth()}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 0, cursor: 'pointer' }}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4">
+            <path d="M6 15l6-6 6 6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
       {bs.cookie_alert_status === 1 && <CookieConsent />}
       <Popups />
       <WhatsAppButton />
       <TawkTo />
+      <ToastContainer />
     </React.Fragment>
   );
 }

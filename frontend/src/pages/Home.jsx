@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import DOMPurify from 'dompurify';
 import { api, routeUrl, absoluteUrl } from '../api';
 import { useBootstrap } from '../store-hooks';
 import { Layout } from '../components/Layout';
@@ -87,7 +88,7 @@ export function Home() {
               <div className="pr-split-body">
                 {pbs.intro_title && <span className="pr-eyebrow">{pbs.intro_title}</span>}
                 {pbs.intro_subtitle && <h2>{pbs.intro_subtitle}</h2>}
-                <div className="pr-prose" dangerouslySetInnerHTML={{ __html: pbs.intro_text || '' }} />
+                <div className="pr-prose" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(pbs.intro_text || '') }} />
               </div>
             </div>
           </div>

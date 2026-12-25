@@ -191,8 +191,10 @@ pub fn generate_slot_intervals(
 
 /// Neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) and quote CSV fields.
 pub fn csv_safe_cell(raw: &str) -> String {
-    let trimmed_start = raw.trim_start_matches(' ');
-    let neutralized = if trimmed_start.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+    let trimmed_start = raw.trim_start();
+    let neutralized = if raw.starts_with(['\t', '\r', '\n'])
+        || trimmed_start.starts_with(['=', '+', '-', '@', '\t', '\r', '\n'])
+    {
         format!("'{raw}")
     } else {
         raw.to_string()
@@ -231,7 +233,7 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
         return Err(Redirect::to(&format!("{}/login", site.base_url())).into_response());
     };
     let row = db::query!(
-        "SELECT id, first_name, last_name, username FROM users WHERE id = {uid} LIMIT 1"
+        "SELECT id, first_name, last_name, username FROM users WHERE id = {uid} AND status = 1 LIMIT 1"
     )
     .select_one_as::<SessionUserRow>()
     .await
@@ -1516,6 +1518,8 @@ mod tests {
     fn csv_safe_cell_blocks_formula_injection() {
         assert_eq!(csv_safe_cell("=CMD()"), "\"'=CMD()\"");
         assert_eq!(csv_safe_cell("+123"), "\"'+123\"");
+        assert_eq!(csv_safe_cell("\t=1+1"), "\"'\t=1+1\"");
+        assert_eq!(csv_safe_cell("\n@SUM(A1)"), "\"'\n@SUM(A1)\"");
         assert_eq!(csv_safe_cell("Hello \"World\""), "\"Hello \"\"World\"\"\"");
     }
 }

@@ -5,6 +5,7 @@ pub mod jalali;
 pub mod mail;
 pub mod migrations;
 pub mod permissions;
+pub mod rbac;
 pub mod rows;
 pub mod ssr;
 pub mod themes;

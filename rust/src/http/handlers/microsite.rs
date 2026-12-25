@@ -243,7 +243,7 @@ async fn load_tenant(username: &str) -> laravel::Result<Option<TenantUserRow>> {
     }
     db::query!(
         "SELECT id, first_name, last_name, username, email, phone, city, country, photo, status, online_status \
-         FROM users WHERE username = {username} AND status = 1 LIMIT 1"
+         FROM users WHERE username = {username} AND status = 1 AND online_status = 1 LIMIT 1"
     )
     .select_one_as::<TenantUserRow>()
     .await
@@ -1878,7 +1878,10 @@ pub async fn cv(Params((username, id)): Params<(String, i64)>) -> laravel::Resul
     let Some(cv) = row else {
         return Err(laravel::abort(404));
     };
-    let _ = (cv.user_id, cv.status);
+    if cv.status == 0 {
+        return Err(laravel::abort(404));
+    }
+    let _ = cv.user_id;
 
     let sections = db::query!(
         "SELECT name, icon, `column`, `order`, CAST(content AS CHAR) AS content \

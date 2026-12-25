@@ -39,7 +39,7 @@ async fn require_user(session: &Session, site: &Site) -> Result<SessionUserRow, 
     let Some(uid) = session.get::<i64>("user_id") else {
         return Err(Redirect::to(&format!("{}/login", site.base_url())).into_response());
     };
-    let row = db::query!("SELECT id, first_name, last_name, username FROM users WHERE id = {uid} LIMIT 1")
+    let row = db::query!("SELECT id, first_name, last_name, username FROM users WHERE id = {uid} AND status = 1 LIMIT 1")
         .select_one_as::<SessionUserRow>().await.ok().flatten();
     match row {
         Some(u) => Ok(u),

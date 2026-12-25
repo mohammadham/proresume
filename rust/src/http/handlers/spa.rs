@@ -176,29 +176,12 @@ pub async fn serve(session: Session, site: Section<Site>) -> laravel::Result<Res
          <link href=\"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800&display=swap\" rel=\"stylesheet\">",
     );
 
-    let mut scripts = String::new();
-    for js in [
-        "vendor/modernizr-3.6.0.min.js",
-        "vendor/jquery-3.4.1.min.js",
-        "plugin.min.js",
-    ] {
-        scripts.push_str(&format!(
-            "<script src=\"{}/assets/front/js/{}\"></script>",
-            base_attr, js
-        ));
-    }
-    scripts.push_str(&format!(
+    let scripts = format!(
         "<script>\"use strict\"; var rtl = {}; var mainurl = {}; var vap_pub_key = {};</script>",
         rtl,
         json!(base),
         json!(site.vapid_public_key)
-    ));
-    for js in ["enable-push.js", "main.js"] {
-        scripts.push_str(&format!(
-            "<script src=\"{}/assets/front/js/{}\"></script>",
-            base_attr, js
-        ));
-    }
+    );
 
     let dir = if rtl == 1 { "rtl" } else { "ltr" };
     html = html.replace(
