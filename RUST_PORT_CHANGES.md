@@ -454,6 +454,14 @@
   - `rust/src/http/handlers/admin_panel.rs` و `rust/src/http/handlers/user_panel.rs`: قرار دادن جدول `Recent Memberships` داخل `<div class="table-wrap">` برای حذف کامل سرریز افقی موبایل (`390×844`).
   - `rust/src/support/ssr.rs`: افزودن `white-space:nowrap` به `.badge` تا برچسب‌های `Auto Verify` / `Manual Review` دوخطی نشوند.
 
+## ۴۴. اجرای امنیتی و فرانت‌اند بخش‌های ۱ تا ۷ (`5f63b295` و `281a18a6`)
+- **فایل واحد ممیزی و بک‌لاگ:** `docs/rust-port/AUDIT_AND_UPGRADE_BACKLOG.md` (مقایسه بخش‌به‌بخش لاراول و Rust، بنچمارک رقبا، لیست P0–P3 و نقشه راه `Part 1` تا `Part 8`).
+- **Part 1 & Part 2 (`5f63b295`):** هدرهای امنیتی و HSTS، محدودسازی CORS، امن‌سازی آپلود/magic-bytes، Sanctum `abilities`/`expires_at`، محافظت CSRF ادمین روی Enamad، رفع trial bypass و محاسبه سمت سرور کوپن و تاریخ عضویت، `Stripe-Signature` و `NOWPayments` HMAC-SHA512، مالکیت C2C و حذف نشت `verification_link`/`api_key` در `/api/v1/providers`.
+- **Part 3 (فرانت‌اند و SPA):** `DOMPurify.sanitize` روی همه sinkهای `dangerouslySetInnerHTML` (`Checkout`، `Home`، `Blog`، `Misc`، `Footer`)، حذف فیلد مخفی رمز از `Checkout.jsx` و اعمال inline کوپن بدون reload، اصلاح `Success.jsx` برای trial/offline و دکمه Dashboard، استایل جدید `CookieConsent`، رفع leak اسکرول `Layout.jsx`، افزودن `<main>` و skip link، اتصال `ToastContainer` و `WhatsAppWidget`، امن‌سازی `TawkTo`، اصلاح `rust/frontend/vite.config.js` به `base: '/REACTBASE/'` و حذف اسکریپت‌های قدیمی سنگین از `spa.rs`.
+- **Part 4–7 (امنیت هسته):** ماژول RBAC ادمین (`rust/src/support/rbac.rs` + تست واحد)، افزودن `AND status = 1` به همه ۱۰ هندلر `require_user` در پنل کاربر، مسدودسازی `online_status = 0` در `microsite::load_tenant` و `cv.status = 0` در `microsite::cv`، و سخت‌گیری `csv_safe_cell` در `user_appointments.rs` برای `\t`/`\r`/`\n` و فضای خالی ابتدایی.
+- **تایید:** `cargo test --lib`: **80/80 passed** (`0.01s`) · `frontend/ npm run build`: موفق و همگام در هر سه مسیر · `cargo build --release`: موفق بدون warning (`1m 00s`).
+- **نکته باقی‌مانده:** MariaDB (`127.0.0.1:3306`) پس از ریستارت محیط خاموش است؛ موارد بلندمدت‌تر (پورت درگاه‌های بین‌المللی باقی‌مانده، PDF فارسی با فونت embedded، صف ایمیل پایدار، روتینگ ساب‌دامین/دامنه اختصاصی و فرم‌های Edit باقی‌مانده در `AUDIT_AND_UPGRADE_BACKLOG.md`) برای فازهای بعدی لیست شده‌اند.
+
 ## ۴۴. سخت‌سازی امنیتی هسته، احراز هویت، دارایی‌ها، API v1 و کران‌جاب‌ها (Part 1)
 - **هدرهای امنیتی سراسری، CORS و پیکربندی محیط (`rust/src/app.rs`, `rust/src/config/cors.rs`, `rust/.env.example`):**
   - افزودن میان‌افزار سراسری `ExtraSecurityHeaders` برای درج `Referrer-Policy: strict-origin-when-cross-origin`، `Permissions-Policy: camera=(), microphone=(), geolocation=()`، `Content-Security-Policy-Report-Only` و `Strict-Transport-Security` (در حالت `https://`).
