@@ -20,8 +20,8 @@ use serde_json::{json, Map, Value};
 
 use crate::config::site::Site;
 use crate::http::handlers::gateways::{self, GatewayRow, GrantOutcome, InitOutcome, NewTransaction, TxLock};
-use crate::support::helpers;
-use crate::support::ssr::{admin_nav, esc, html_response, panel_brand, render_panel, PanelPage};
+use crate::support::{helpers, rbac};
+use crate::support::ssr::{admin_nav_filtered, esc, html_response, panel_brand, render_panel, PanelPage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum GatewayCategory {
@@ -206,27 +206,28 @@ struct TxRow {
     created_at: Option<String>,
 }
 
-async fn require_admin(session: &Session, site: &Site) -> Result<AdminSessionRow, Response> {
-    let Some(aid) = session.get::<i64>("admin_id") else {
-        return Err(Redirect::to(&format!("{}/admin/login", site.base_url())).into_response());
-    };
+async fn require_admin_perm(
+    session: &Session,
+    permission: &str,
+) -> Result<(AdminSessionRow, Option<Vec<String>>), Response> {
+    let aid = rbac::require_admin_perm(session, permission).await?;
     let row = db::query!("SELECT id, username, status FROM admins WHERE id = {aid} LIMIT 1")
         .select_one_as::<AdminSessionRow>()
         .await
         .ok()
-        .flatten();
-    match row {
-        Some(a) if a.status == 1 => Ok(a),
-        _ => {
-            session.forget("admin_id");
-            Err(Redirect::to(&format!("{}/admin/login", site.base_url())).into_response())
-        }
-    }
+        .flatten()
+        .unwrap_or(AdminSessionRow {
+            id: aid,
+            username: Some("Admin".to_string()),
+            status: 1,
+        });
+    let perms = rbac::admin_permissions_set(aid).await;
+    Ok((row, perms))
 }
 
 /// `GET /admin/gateways/plugins` — lists all pluggable gateways in the registry.
-pub async fn admin_plugins_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
-    let admin = match require_admin(&session, &site).await {
+pub async fn admin_plugins_index(session: Session, _site: Section<Site>) -> laravel::Result<Response> {
+    let (admin, perms) = match require_admin_perm(&session, "Payment Gateways").await {
         Ok(a) => a,
         Err(r) => return Ok(r),
     };
@@ -254,7 +255,7 @@ pub async fn admin_plugins_index(session: Session, site: Section<Site>) -> larav
          <tbody>{}</tbody></table></div></div>",
         rows
     );
-    let nav = admin_nav("plugins", rtl);
+    let nav = admin_nav_filtered("plugins", rtl, perms.as_deref());
     Ok(render_panel(&PanelPage {
         title: "Payment Gateway Plugins",
         brand: &brand,
@@ -270,8 +271,8 @@ pub async fn admin_plugins_index(session: Session, site: Section<Site>) -> larav
 }
 
 /// `GET /admin/transactions` — unified transaction & payment digest monitor.
-pub async fn admin_transactions_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
-    let admin = match require_admin(&session, &site).await {
+pub async fn admin_transactions_index(session: Session, _site: Section<Site>) -> laravel::Result<Response> {
+    let (admin, perms) = match require_admin_perm(&session, "Payment Log").await {
         Ok(a) => a,
         Err(r) => return Ok(r),
     };
@@ -343,7 +344,7 @@ pub async fn admin_transactions_index(session: Session, site: Section<Site>) -> 
          <tbody>{}</tbody></table></div></div>",
         total_ok, total_pending, total_fail, html
     );
-    let nav = admin_nav("transactions", rtl);
+    let nav = admin_nav_filtered("transactions", rtl, perms.as_deref());
     Ok(render_panel(&PanelPage {
         title: "Transactions & Payment Digest",
         brand: &brand,
@@ -552,7 +553,7 @@ pub async fn admin_c2c_decision(
     Params(id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Response> {
-    if let Err(r) = require_admin(&session, &site).await {
+    if let Err(r) = rbac::require_admin_perm(&session, "Payment Log").await {
         return Ok(r);
     }
     let f = request.parse::<HashMap<String, String>>().unwrap_or_default();

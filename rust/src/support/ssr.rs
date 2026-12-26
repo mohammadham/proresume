@@ -98,7 +98,10 @@ pub fn user_nav(active: &str, rtl: bool) -> Vec<NavItem<'static>> {
     vec![
         NavItem { label: l("Dashboard", "پیشخوان"), href: "/user/dashboard", active: active == "dashboard" },
         NavItem { label: l("Edit Profile", "ویرایش پروفایل"), href: "/user/profile", active: active == "profile" },
+        NavItem { label: l("Extend Package", "تمدید / ارتقای بسته"), href: "/user/package-extend", active: active == "package-extend" },
         NavItem { label: l("Site Settings", "تنظیمات سایت"), href: "/user/basic-settings", active: active == "settings" },
+        NavItem { label: l("Resume PDF (CV)", "آپلود فایل رزومه PDF"), href: "/user/basic-settings#cv", active: active == "cv-upload" },
+        NavItem { label: l("Languages", "زبان‌های پنل"), href: "/user/languages", active: active == "languages" },
         NavItem { label: l("Themes", "قالب‌ها"), href: "/user/themes", active: active == "themes" },
         NavItem { label: l("SEO / GEO / AEO", "سئو و هوش مصنوعی"), href: "/user/seo", active: active == "seo" },
         NavItem { label: l("Appointments", "نوبت‌ها"), href: "/user/appointments", active: active == "appointments" },
@@ -110,15 +113,20 @@ pub fn user_nav(active: &str, rtl: bool) -> Vec<NavItem<'static>> {
         NavItem { label: l("CV Builder", "رزومه‌ساز"), href: "/user/cvs", active: active == "cvs" },
         NavItem { label: l("Skills", "مهارت‌ها"), href: "/user/skills", active: active == "skills" },
         NavItem { label: l("Services", "خدمات"), href: "/user/services", active: active == "services" },
+        NavItem { label: l("Portfolio Categories", "دسته‌بندی نمونه‌کار"), href: "/user/portfolio-categories", active: active == "portfolio-categories" },
         NavItem { label: l("Portfolios", "نمونه‌کارها"), href: "/user/portfolios", active: active == "portfolios" },
         NavItem { label: l("Experiences", "سوابق شغلی"), href: "/user/job-experiences", active: active == "exp" },
         NavItem { label: l("Educations", "تحصیلات"), href: "/user/educations", active: active == "edu" },
         NavItem { label: l("Achievements", "دستاوردها"), href: "/user/achievements", active: active == "ach" },
+        NavItem { label: l("Work Processes", "مراحل کار"), href: "/user/work-processes", active: active == "work-processes" },
+        NavItem { label: l("Galleries", "گالری تصاویر"), href: "/user/galleries", active: active == "galleries" },
         NavItem { label: l("Testimonials", "نظرات مشتریان"), href: "/user/testimonials", active: active == "testi" },
+        NavItem { label: l("Blog Categories", "دسته‌بندی وبلاگ"), href: "/user/blog-categories", active: active == "blog-categories" },
         NavItem { label: l("Blogs", "وبلاگ"), href: "/user/blogs", active: active == "blogs" },
         NavItem { label: l("Social Links", "شبکه‌های اجتماعی"), href: "/user/socials", active: active == "socials" },
         NavItem { label: l("Messages", "پیام‌ها"), href: "/user/messages", active: active == "messages" },
         NavItem { label: l("QR Codes", "کد QR"), href: "/user/qr-code", active: active == "qr" },
+        NavItem { label: l("QR Builder", "ساخت کد QR"), href: "/user/qr-builder", active: active == "qr-builder" },
         NavItem { label: l("API Integration", "اتصال API"), href: "/user/api-integration", active: active == "api" },
         NavItem { label: l("Watermark & Enamad", "واترمارک و اینماد"), href: "/user/watermark-enamad", active: active == "wm" },
         NavItem { label: l("Custom Domain", "دامنه اختصاصی"), href: "/user/domains", active: active == "domains" },
@@ -130,45 +138,98 @@ pub fn user_nav(active: &str, rtl: bool) -> Vec<NavItem<'static>> {
     ]
 }
 
-/// Unified Admin Panel sidebar navigation.
+/// Unified Admin Panel sidebar navigation (unfiltered, super-admin view).
 pub fn admin_nav(active: &str, rtl: bool) -> Vec<NavItem<'static>> {
+    admin_nav_filtered(active, rtl, None)
+}
+
+/// RBAC-filtered Admin Panel sidebar navigation (`allowed_perms = None` for super-admin).
+pub fn admin_nav_filtered(
+    active: &str,
+    rtl: bool,
+    allowed_perms: Option<&[String]>,
+) -> Vec<NavItem<'static>> {
     let l = |en: &'static str, fa: &'static str| if rtl { fa } else { en };
-    vec![
-        NavItem { label: l("Dashboard", "پیشخوان"), href: "/admin/dashboard", active: active == "dashboard" },
-        NavItem { label: l("Users", "کاربران"), href: "/admin/register-user", active: active == "users" },
-        NavItem { label: l("Packages", "بسته‌ها"), href: "/admin/packages", active: active == "packages" },
-        NavItem { label: l("Payment Log", "گزارش پرداخت"), href: "/admin/payment-log", active: active == "payments" },
-        NavItem { label: l("Gateways", "درگاه‌های پرداخت"), href: "/admin/gateways", active: active == "gateways" },
-        NavItem { label: l("Gateway Plugins", "افزونه‌های درگاه"), href: "/admin/gateways/plugins", active: active == "plugins" },
-        NavItem { label: l("Offline Gateways", "پرداخت آفلاین"), href: "/admin/offline-gateways", active: active == "offline" },
-        NavItem { label: l("Transactions", "تراکنش‌ها"), href: "/admin/transactions", active: active == "transactions" },
-        NavItem { label: l("Coupons", "کدهای تخفیف"), href: "/admin/coupons", active: active == "coupons" },
-        NavItem { label: l("Blogs", "وبلاگ"), href: "/admin/blogs", active: active == "blogs" },
-        NavItem { label: l("Pages", "صفحات"), href: "/admin/pages", active: active == "pages" },
-        NavItem { label: l("FAQs", "پرسش‌های متداول"), href: "/admin/faqs", active: active == "faqs" },
-        NavItem { label: l("Features", "ویژگی‌ها"), href: "/admin/features", active: active == "features" },
-        NavItem { label: l("Testimonials", "نظرات"), href: "/admin/testimonials", active: active == "testimonials" },
-        NavItem { label: l("Partners", "همکاران"), href: "/admin/partners", active: active == "partners" },
-        NavItem { label: l("Processes", "مراحل کار"), href: "/admin/processes", active: active == "processes" },
-        NavItem { label: l("Menu Builder", "منوساز"), href: "/admin/menus", active: active == "menus" },
-        NavItem { label: l("Popups", "پاپ‌آپ‌ها"), href: "/admin/popups", active: active == "popups" },
-        NavItem { label: l("SEO", "سئو"), href: "/admin/seo", active: active == "seo" },
-        NavItem { label: l("Site Settings", "تنظیمات سایت"), href: "/admin/basic-settings", active: active == "settings" },
-        NavItem { label: l("Domains", "دامنه‌ها"), href: "/admin/domains", active: active == "domains" },
-        NavItem { label: l("Socials", "شبکه‌های اجتماعی"), href: "/admin/socials", active: active == "socials" },
-        NavItem { label: l("Mail Templates", "قالب ایمیل"), href: "/admin/mail-templates", active: active == "mail" },
-        NavItem { label: l("Useful Links", "لینک‌های مفید"), href: "/admin/ulinks", active: active == "ulinks" },
-        NavItem { label: l("Roles", "نقش‌ها"), href: "/admin/roles", active: active == "roles" },
-        NavItem { label: l("Admins", "مدیران"), href: "/admin/admins", active: active == "admins" },
-        NavItem { label: l("Languages", "زبان‌ها"), href: "/admin/languages", active: active == "languages" },
-        NavItem { label: l("Subscribers", "مشترکین"), href: "/admin/subscribers", active: active == "subscribers" },
-        NavItem { label: l("Push Notification", "اعلان وب"), href: "/admin/push-notification", active: active == "push" },
-        NavItem { label: l("Clear Cache", "پاکسازی کش"), href: "/admin/cache-clear", active: false },
-        NavItem { label: l("Logout", "خروج"), href: "/admin/logout", active: false },
-    ]
+    let can = |perm: Option<&'static str>| -> bool {
+        match (allowed_perms, perm) {
+            (None, _) | (_, None) => true,
+            (Some(list), Some(needed)) => list.iter().any(|p| p == needed || p == "*"),
+        }
+    };
+    let entries: &[(&'static str, &'static str, &'static str, Option<&'static str>)] = &[
+        (l("Dashboard", "پیشخوان"), "/admin/dashboard", "dashboard", Some("Dashboard")),
+        (l("Users", "کاربران"), "/admin/register-user", "users", Some("Registered Users")),
+        (l("Packages", "بسته‌ها"), "/admin/packages", "packages", Some("Packages")),
+        (l("Payment Log", "گزارش پرداخت"), "/admin/payment-log", "payments", Some("Payment Log")),
+        (l("Gateways", "درگاه‌های پرداخت"), "/admin/gateways", "gateways", Some("Payment Gateways")),
+        (l("Gateway Plugins", "افزونه‌های درگاه"), "/admin/gateways/plugins", "plugins", Some("Payment Gateways")),
+        (l("Offline Gateways", "پرداخت آفلاین"), "/admin/offline-gateways", "offline", Some("Payment Gateways")),
+        (l("Transactions", "تراکنش‌ها"), "/admin/transactions", "transactions", Some("Payment Log")),
+        (l("Coupons", "کدهای تخفیف"), "/admin/coupons", "coupons", Some("Packages")),
+        (l("Blogs", "وبلاگ"), "/admin/blogs", "blogs", Some("Blogs")),
+        (l("Pages", "صفحات"), "/admin/pages", "pages", Some("Pages")),
+        (l("FAQs", "پرسش‌های متداول"), "/admin/faqs", "faqs", Some("FAQ Management")),
+        (l("Features", "ویژگی‌ها"), "/admin/features", "features", Some("Home Page")),
+        (l("Testimonials", "نظرات"), "/admin/testimonials", "testimonials", Some("Home Page")),
+        (l("Partners", "همکاران"), "/admin/partners", "partners", Some("Home Page")),
+        (l("Processes", "مراحل کار"), "/admin/processes", "processes", Some("Home Page")),
+        (l("Menu Builder", "منوساز"), "/admin/menus", "menus", Some("Menu Builder")),
+        (l("Popups", "پاپ‌آپ‌ها"), "/admin/popups", "popups", Some("Announcement Popup")),
+        (l("SEO", "سئو"), "/admin/seo", "seo", Some("Settings")),
+        (l("Site Settings", "تنظیمات سایت"), "/admin/basic-settings", "settings", Some("Settings")),
+        (l("Domains", "دامنه‌ها"), "/admin/domains", "domains", Some("Custom Domains")),
+        (l("Socials", "شبکه‌های اجتماعی"), "/admin/socials", "socials", Some("Footer")),
+        (l("Mail Templates", "قالب ایمیل"), "/admin/mail-templates", "mail", Some("Settings")),
+        (l("Useful Links", "لینک‌های مفید"), "/admin/ulinks", "ulinks", Some("Footer")),
+        (l("Roles", "نقش‌ها"), "/admin/roles", "roles", Some("Role Management")),
+        (l("Admins", "مدیران"), "/admin/admins", "admins", Some("Admins Management")),
+        (l("Languages", "زبان‌ها"), "/admin/languages", "languages", Some("Language Management")),
+        (l("Subscribers", "مشترکین"), "/admin/subscribers", "subscribers", Some("Subscribers")),
+        (l("Push Notification", "اعلان وب"), "/admin/push-notification", "push", Some("Push Notification")),
+        (l("Clear Cache", "پاکسازی کش"), "/admin/cache-clear", "__none__", Some("Settings")),
+        (l("My Profile", "پروفایل من"), "/admin/profile", "profile", None),
+        (l("Logout", "خروج"), "/admin/logout", "__none__", None),
+    ];
+    entries
+        .iter()
+        .filter(|(_, _, _, perm)| can(*perm))
+        .map(|(label, href, key, _)| NavItem {
+            label,
+            href,
+            active: *key != "__none__" && active == *key,
+        })
+        .collect()
+}
+
+pub fn impersonation_banner_html(username: &str, csrf: &str, rtl: bool) -> String {
+    let msg = if rtl {
+        format!("در حال مشاهده پنل کاربر <strong>{}</strong> با دسترسی مدیر", esc(username))
+    } else {
+        format!("Impersonating user <strong>{}</strong> as Admin", esc(username))
+    };
+    let btn_label = if rtl { "بازگشت به پنل مدیریت" } else { "Exit Impersonation" };
+    format!(
+        r#"<div class="imp-banner" style="position:sticky;top:0;z-index:40;background:#b91c1c;color:#fff;padding:8px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px">
+  <span>{msg}</span>
+  <form method="post" action="/user/exit-impersonation" style="margin:0">
+    <input type="hidden" name="_token" value="{csrf}">
+    <button type="submit" style="background:#fff;color:#991b1b;border:0;padding:5px 12px;border-radius:7px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer">{btn_label}</button>
+  </form>
+</div>"#,
+        msg = msg,
+        csrf = esc(csrf),
+        btn_label = esc(btn_label),
+    )
 }
 
 pub fn render_panel(p: &PanelPage<'_>) -> Response {
+    render_panel_with_impersonation(p, None)
+}
+
+pub fn render_panel_with_impersonation(
+    p: &PanelPage<'_>,
+    impersonated_username: Option<&str>,
+) -> Response {
     let dir = if p.rtl { "rtl" } else { "ltr" };
     let color = if p.base_color.trim().is_empty() {
         "#007bff"
@@ -208,6 +269,11 @@ pub fn render_panel(p: &PanelPage<'_>) -> Response {
             ));
         }
     }
+
+    let imp_html = match impersonated_username.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(uname) => impersonation_banner_html(uname, p.csrf, p.rtl),
+        None => String::new(),
+    };
 
     let font_family = if p.rtl {
         "'Vazirmatn',system-ui,-apple-system,sans-serif"
@@ -279,6 +345,7 @@ th{{color:var(--muted);font-weight:600;background:#f8fafc}}
     {nav_html}
   </aside>
   <main class="main">
+    {imp_html}
     <header class="topbar">
       <h1>{title}</h1>
       <div class="user-pill">{user_name}</div>
@@ -299,6 +366,7 @@ th{{color:var(--muted);font-weight:600;background:#f8fafc}}
         color_css = color_css,
         font_family = font_family,
         nav_html = nav_html,
+        imp_html = imp_html,
         user_name = esc(p.user_name),
         flash_html = flash_html,
         body = p.body,
@@ -333,5 +401,26 @@ mod tests {
         let a_en = admin_nav("packages", false);
         assert!(a_en.iter().any(|i| i.href == "/admin/packages" && i.active));
         assert!(a_en.iter().any(|i| i.href == "/admin/transactions"));
+        assert!(a_en.iter().any(|i| i.href == "/admin/profile"));
+
+        assert!(u_en.iter().any(|i| i.href == "/user/package-extend"));
+        assert!(u_en.iter().any(|i| i.href == "/user/portfolio-categories"));
+        assert!(u_en.iter().any(|i| i.href == "/user/blog-categories"));
+        assert!(u_en.iter().any(|i| i.href == "/user/languages"));
+        assert!(u_en.iter().any(|i| i.href == "/user/galleries"));
+        assert!(u_en.iter().any(|i| i.href == "/user/work-processes"));
+        assert!(u_en.iter().any(|i| i.href == "/user/qr-builder"));
+        assert!(u_en.iter().any(|i| i.href == "/user/basic-settings#cv"));
+
+        let scoped = admin_nav_filtered("blogs", false, Some(&["Blogs".to_string()]));
+        assert!(scoped.iter().any(|i| i.href == "/admin/blogs" && i.active));
+        assert!(scoped.iter().any(|i| i.href == "/admin/profile"));
+        assert!(scoped.iter().any(|i| i.href == "/admin/logout"));
+        assert!(!scoped.iter().any(|i| i.href == "/admin/packages"));
+        assert!(!scoped.iter().any(|i| i.href == "/admin/roles"));
+
+        let banner = impersonation_banner_html("ali<script>", "tok", false);
+        assert!(banner.contains("action=\"/user/exit-impersonation\""));
+        assert!(banner.contains("ali&lt;script&gt;"));
     }
 }

@@ -10,7 +10,9 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
+use crate::http::handlers::user_panel::render_user_panel;
+use crate::support::helpers;
+use crate::support::ssr::{esc, panel_brand, user_nav, PanelPage};
 use crate::support::themes::{
     category_meta, normalize_theme_id, theme_preview_svg, PROFILE_THEMES, THEME_CATEGORIES,
 };
@@ -171,18 +173,21 @@ function filterThemes(cat, btn) {{
         u.last_name.as_deref().unwrap_or("")
     );
     let page_title = if rtl { "قالب‌های سایت شخصی" } else { "Microsite Themes" };
-    Ok(render_panel(&PanelPage {
-        title: page_title,
-        brand: &brand,
-        user_name: display.trim(),
-        rtl,
-        base_color: &color,
-        csrf: &csrf,
-        flash_success: session.get::<String>("success").as_deref(),
-        flash_error: session.get::<String>("error").as_deref(),
-        nav: &nav,
-        body: &body,
-    }))
+    Ok(render_user_panel(
+        &session,
+        &PanelPage {
+            title: page_title,
+            brand: &brand,
+            user_name: display.trim(),
+            rtl,
+            base_color: &color,
+            csrf: &csrf,
+            flash_success: session.get::<String>("success").as_deref(),
+            flash_error: session.get::<String>("error").as_deref(),
+            nav: &nav,
+            body: &body,
+        },
+    ))
 }
 
 /// `POST /user/themes/update` — persists selected theme in `user_basic_settings`.
@@ -195,9 +200,20 @@ pub async fn themes_update(
     let uid = u.id;
     let f = request.parse::<HashMap<String, String>>().unwrap_or_default();
     let theme = normalize_theme_id(f.get("theme").map(|s| s.as_str()));
-    db::query!("UPDATE user_basic_settings SET theme = {theme}, updated_at = NOW() WHERE user_id = {uid}")
-        .update()
+    let existing = db::query!("SELECT id FROM user_basic_settings WHERE user_id = {uid} LIMIT 1")
+        .scalar::<i64>()
         .await?;
+    if existing.is_some() {
+        db::query!("UPDATE user_basic_settings SET theme = {theme}, updated_at = NOW() WHERE user_id = {uid}")
+            .update()
+            .await?;
+    } else {
+        db::query!(
+            "INSERT INTO user_basic_settings (user_id, theme, created_at, updated_at) VALUES ({uid}, {theme}, NOW(), NOW())"
+        )
+        .insert()
+        .await?;
+    }
     session.flash("success", format!("Theme updated to {}.", theme));
     Ok(Redirect::to("/user/themes").into_response())
 }
@@ -231,34 +247,33 @@ pub async fn upload_photo(
         session.flash("error", "No image file selected.");
         return Ok(Redirect::to("/user/profile").into_response());
     };
-    let ct = photo.content_type().unwrap_or("");
-    if !matches!(ct, "image/jpeg" | "image/png" | "image/gif" | "image/webp")
-        || photo.size() > 5 * 1024 * 1024
+    let filename = match helpers::save_validated_image_upload(
+        &photo,
+        "assets/front/img/user",
+        "uph",
+        false,
+        5 * 1024 * 1024,
+    )
+    .await
     {
-        session.flash("error", "Only JPG, PNG, GIF, or WebP images up to 5MB are allowed.");
-        return Ok(Redirect::to("/user/profile").into_response());
-    }
-    let ext = photo.extension().unwrap_or("png");
-    let filename = format!("{}_{}.{}", uid, laravel::str::random(12), ext);
-    let dir = std::path::Path::new("../public/assets/front/img/user");
-    let _ = tokio::fs::create_dir_all(dir).await;
-    let dest = dir.join(&filename);
-    let bytes = match photo.bytes().await {
-        Ok(b) => b,
-        Err(err) => {
-            tracing::warn!(error = %err, "failed reading uploaded photo bytes");
-            session.flash("error", "Could not read uploaded image.");
+        Ok(f) => f,
+        Err(msg) => {
+            session.flash("error", msg);
             return Ok(Redirect::to("/user/profile").into_response());
         }
     };
-    if let Err(err) = tokio::fs::write(&dest, &bytes).await {
-        tracing::warn!(error = %err, "failed saving user photo");
-        session.flash("error", "Could not save uploaded image.");
-        return Ok(Redirect::to("/user/profile").into_response());
-    }
+    let old_photo = db::query!("SELECT photo FROM users WHERE id = {uid} LIMIT 1")
+        .scalar::<String>()
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     db::query!("UPDATE users SET photo = {filename}, updated_at = NOW() WHERE id = {uid}")
         .update()
         .await?;
+    if !old_photo.is_empty() && old_photo != filename {
+        helpers::delete_stored_upload_if_local("assets/front/img/user", &old_photo).await;
+    }
     session.flash("success", "Profile photo uploaded successfully.");
     Ok(Redirect::to("/user/profile").into_response())
 }

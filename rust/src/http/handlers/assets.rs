@@ -40,15 +40,13 @@ fn mime_for(ext: &str) -> &'static str {
     }
 }
 
-/// Returns `true` for user-writable upload paths where inline HTML/SVG/script
-/// execution must be refused. Guards `front/img/membership/*` and all paths under
-/// `front/img/user/*` except read-only static template directories
-/// (`prevtemplate/`, `themes/`, `cv-templates/`, `vcard-templates/`).
+/// Returns `true` for user/admin-writable upload paths where inline
+/// HTML/SVG/script execution must be refused. Guards `front/img/membership/*`,
+/// `front/img/user/*` (except read-only static template directories
+/// `prevtemplate/`, `themes/`, `cv-templates/`, `vcard-templates/`), and
+/// all CMS/user/admin upload directories.
 fn is_user_upload_path(rel: &str) -> bool {
     let norm = rel.trim_start_matches('/').to_ascii_lowercase();
-    if norm.starts_with("front/img/membership/") {
-        return true;
-    }
     if norm.starts_with("front/img/user/") {
         if norm.starts_with("front/img/user/prevtemplate/")
             || norm.starts_with("front/img/user/themes/")
@@ -59,7 +57,16 @@ fn is_user_upload_path(rel: &str) -> bool {
         }
         return true;
     }
-    false
+    norm.starts_with("front/img/membership/")
+        || norm.starts_with("front/img/blogs/")
+        || norm.starts_with("front/img/testimonials/")
+        || norm.starts_with("front/img/partners/")
+        || norm.starts_with("front/img/process/")
+        || norm.starts_with("front/img/popups/")
+        || norm.starts_with("user/images/achievement/")
+        || norm.starts_with("user/gallery/")
+        || norm.starts_with("user/work-process/")
+        || norm.starts_with("admin/img/propics/")
 }
 
 fn should_render_php_css(rel: &str, ext: &str, is_spa: bool) -> bool {
@@ -67,9 +74,11 @@ fn should_render_php_css(rel: &str, ext: &str, is_spa: bool) -> bool {
 }
 
 struct AssetPolicy {
+    status: StatusCode,
     mime: &'static str,
     cache_control: &'static str,
     attachment: bool,
+    disposition: Option<&'static str>,
 }
 
 fn resolve_asset_policy(rel: &str, ext: &str, bytes: &[u8], is_spa: bool) -> AssetPolicy {
@@ -85,23 +94,47 @@ fn resolve_asset_policy(rel: &str, ext: &str, bytes: &[u8], is_spa: bool) -> Ass
         if matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp") {
             if let Some(detected_mime) = helpers::inspect_image_magic_bytes(bytes, true) {
                 return AssetPolicy {
+                    status: StatusCode::OK,
                     mime: detected_mime,
                     cache_control,
                     attachment: false,
+                    disposition: None,
                 };
             }
         }
+        if ext == "pdf" {
+            if helpers::inspect_pdf_magic_bytes(bytes).is_some() {
+                return AssetPolicy {
+                    status: StatusCode::OK,
+                    mime: "application/pdf",
+                    cache_control: "private, max-age=3600",
+                    attachment: true,
+                    disposition: Some("attachment; filename=\"resume.pdf\""),
+                };
+            }
+            return AssetPolicy {
+                status: StatusCode::FORBIDDEN,
+                mime: "text/plain; charset=utf-8",
+                cache_control: "no-store",
+                attachment: true,
+                disposition: Some("attachment"),
+            };
+        }
         return AssetPolicy {
+            status: StatusCode::OK,
             mime: "application/octet-stream",
             cache_control,
             attachment: true,
+            disposition: Some("attachment"),
         };
     }
 
     AssetPolicy {
+        status: StatusCode::OK,
         mime: mime_for(ext),
         cache_control,
         attachment: false,
+        disposition: None,
     }
 }
 
@@ -140,10 +173,14 @@ fn render_php_css(raw: &str, color: &str) -> String {
 }
 
 fn safe_rel(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
     !rel.is_empty()
         && !rel.contains('\\')
         && !rel.contains('\0')
         && !rel.starts_with('/')
+        && !lower.contains("%2e")
+        && !lower.contains("%2f")
+        && !lower.contains("%5c")
         && rel.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
@@ -184,13 +221,28 @@ async fn serve_file(root: &str, rel: &str, query: Option<&str>, is_spa: bool) ->
         return not_found();
     };
     let policy = resolve_asset_policy(rel, &ext, &bytes, is_spa);
+    if policy.status == StatusCode::FORBIDDEN {
+        return (
+            StatusCode::FORBIDDEN,
+            [
+                (header::CONTENT_TYPE, policy.mime),
+                (header::CACHE_CONTROL, policy.cache_control),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            "Forbidden",
+        )
+            .into_response();
+    }
     if policy.attachment {
         (
             [
                 (header::CONTENT_TYPE, policy.mime),
                 (header::CACHE_CONTROL, policy.cache_control),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                (header::CONTENT_DISPOSITION, "attachment"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    policy.disposition.unwrap_or("attachment"),
+                ),
             ],
             bytes,
         )
@@ -254,6 +306,32 @@ mod tests {
         assert!(is_user_upload_path("front/img/user/watermark/wm.svg"));
         assert!(is_user_upload_path("front/img/user/footer/badge.html"));
         assert!(is_user_upload_path("front/img/membership/receipt.png"));
+        assert!(is_user_upload_path("front/img/blogs/cover.jpg"));
+        assert!(is_user_upload_path("front/img/testimonials/t1.png"));
+        assert!(is_user_upload_path("front/img/partners/p1.png"));
+        assert!(is_user_upload_path("front/img/process/step1.png"));
+        assert!(is_user_upload_path("front/img/popups/pop.png"));
+        assert!(is_user_upload_path("user/images/achievement/a1.png"));
+        assert!(is_user_upload_path("user/gallery/g1.jpg"));
+        assert!(is_user_upload_path("user/work-process/w1.png"));
+        assert!(is_user_upload_path("admin/img/propics/admin.png"));
+    }
+
+    #[test]
+    fn upload_policy_handles_valid_and_spoofed_pdfs() {
+        let valid_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n";
+        let valid = resolve_asset_policy("front/img/user/cv/resume_123.pdf", "pdf", valid_pdf, false);
+        assert_eq!(valid.status, StatusCode::OK);
+        assert_eq!(valid.mime, "application/pdf");
+        assert_eq!(valid.cache_control, "private, max-age=3600");
+        assert_eq!(
+            valid.disposition,
+            Some("attachment; filename=\"resume.pdf\"")
+        );
+
+        let spoofed_pdf = b"<html><script>alert(1)</script></html>";
+        let spoofed = resolve_asset_policy("front/img/user/cv/evil.pdf", "pdf", spoofed_pdf, false);
+        assert_eq!(spoofed.status, StatusCode::FORBIDDEN);
     }
 
     #[test]

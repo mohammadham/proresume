@@ -112,9 +112,34 @@ async fn load_template(template_type: &str) -> Result<(String, String), String> 
     Ok((row.subject.unwrap_or_default(), row.body.unwrap_or_default()))
 }
 
+fn is_safe_pre_rendered_link(key: &str, value: &str) -> bool {
+    if !matches!(key, "verification_link" | "password_reset_link") {
+        return false;
+    }
+    let trimmed = value.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    (lower.starts_with("<a href='http://")
+        || lower.starts_with("<a href='https://")
+        || lower.starts_with("<a href=\"http://")
+        || lower.starts_with("<a href=\"https://")
+        || lower.starts_with("<a href='/")
+        || lower.starts_with("<a href=\"/"))
+        && lower.ends_with("</a>")
+        && !lower.contains("<script")
+        && !lower.contains("javascript:")
+        && !lower.contains("onerror=")
+        && !lower.contains("onload=")
+        && !lower.contains("onclick=")
+}
+
 fn apply_vars(mut body: String, vars: &[(&str, &str)]) -> String {
     for (key, value) in vars {
-        body = body.replace(&format!("{{{}}}", key), value);
+        let replacement = if is_safe_pre_rendered_link(key, value) {
+            (*value).to_string()
+        } else {
+            html_escape(value)
+        };
+        body = body.replace(&format!("{{{}}}", key), &replacement);
     }
     body
 }
@@ -160,10 +185,12 @@ pub async fn send_verification_email(
     website_title: &str,
 ) -> Result<(), String> {
     let base = site_url.trim_end_matches('/');
-    let mode = if mode.trim().is_empty() { "online" } else { mode };
+    let mode = if mode.trim().is_empty() { "online" } else { mode.trim() };
     let link = format!(
         "<a href='{}/register/mode/{}/verify/{}'><button type=\"button\" class=\"btn btn-primary\">Click Here</button></a>",
-        base, mode, token
+        html_escape(base),
+        html_escape(mode),
+        html_escape(token)
     );
     send_template_email(
         language_id,
@@ -383,14 +410,15 @@ async fn send_mail(config: &SmtpConfig, message: &MailMessage) -> Result<(), Str
     if host.is_empty() {
         return Err("SMTP host is not configured".to_string());
     }
-    let from_mail = config
-        .from_mail
-        .clone()
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    if from_mail.is_empty() {
-        return Err("SMTP from_mail is not configured".to_string());
+    let raw_from_mail = config.from_mail.clone().unwrap_or_default();
+    let from_mail = sanitize_smtp_addr(&raw_from_mail);
+    if from_mail.is_empty() || raw_from_mail.trim() != from_mail {
+        return Err("SMTP from_mail is missing or invalid".to_string());
+    }
+    let raw_to_mail = message.to.trim();
+    let to_addr = sanitize_smtp_addr(raw_to_mail);
+    if to_addr.is_empty() || raw_to_mail != to_addr {
+        return Err("Recipient address is missing or invalid".to_string());
     }
     let date = db::query!("SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%a, %d %b %Y %H:%i:%s +0000') AS d")
         .scalar::<String>()
@@ -399,7 +427,6 @@ async fn send_mail(config: &SmtpConfig, message: &MailMessage) -> Result<(), Str
         .flatten()
         .unwrap_or_else(|| "Thu, 01 Jan 2026 00:00:00 +0000".to_string());
     let raw = build_message(config, &from_mail, message, &date);
-    let to_addr = sanitize_line(&message.to);
 
     let encryption = config
         .encryption
@@ -593,12 +620,36 @@ fn expect_code(response: &str, codes: &[&str]) -> Result<(), String> {
 // MIME message building
 // ---------------------------------------------------------------------------
 
+/// Strip CR, LF, NUL, and ASCII control characters from header values.
+pub fn sanitize_header_value(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c == '\r' || c == '\n' || c == '\0' || c.is_ascii_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Strip CR, LF, NUL, `<`, `>`, whitespace, and ASCII control characters from SMTP addresses.
+pub fn sanitize_smtp_addr(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_ascii_control() && !matches!(c, '<' | '>' | ',' | ';'))
+        .collect()
+}
+
 fn sanitize_line(value: &str) -> String {
-    value.replace(['\r', '\n'], " ").trim().to_string()
+    sanitize_header_value(value)
 }
 
 fn encode_word(value: &str) -> String {
-    let clean = sanitize_line(value);
+    let clean = sanitize_header_value(value);
     if clean.is_ascii() {
         clean
     } else {
@@ -607,8 +658,8 @@ fn encode_word(value: &str) -> String {
 }
 
 fn mailbox(name: &str, address: &str) -> String {
-    let addr = sanitize_line(address);
-    let name = sanitize_line(name);
+    let addr = sanitize_smtp_addr(address);
+    let name = sanitize_header_value(name).replace(['<', '>'], "");
     if name.is_empty() {
         format!("<{}>", addr)
     } else if name.is_ascii() {
@@ -619,14 +670,20 @@ fn mailbox(name: &str, address: &str) -> String {
 }
 
 fn build_message(config: &SmtpConfig, from_mail: &str, m: &MailMessage, date: &str) -> String {
-    let from_name = config.from_name.clone().unwrap_or_default();
-    let domain = from_mail.split('@').nth(1).unwrap_or("localhost");
+    let from_mail_safe = sanitize_smtp_addr(from_mail);
+    let from_name = sanitize_header_value(config.from_name.as_deref().unwrap_or(""));
+    let domain = from_mail_safe
+        .split('@')
+        .nth(1)
+        .filter(|d| !d.is_empty())
+        .unwrap_or("localhost");
     let mut out = String::new();
-    out.push_str(&format!("From: {}\r\n", mailbox(&from_name, from_mail)));
+    out.push_str(&format!("From: {}\r\n", mailbox(&from_name, &from_mail_safe)));
     out.push_str(&format!("To: {}\r\n", mailbox(&m.to_name, &m.to)));
     if let Some(reply) = &m.reply_to {
-        if !reply.trim().is_empty() {
-            out.push_str(&format!("Reply-To: <{}>\r\n", sanitize_line(reply)));
+        let reply_safe = sanitize_smtp_addr(reply);
+        if !reply_safe.is_empty() && reply_safe.contains('@') {
+            out.push_str(&format!("Reply-To: <{}>\r\n", reply_safe));
         }
     }
     out.push_str(&format!("Subject: {}\r\n", encode_word(&m.subject)));
@@ -919,4 +976,268 @@ fn format_date_pdf_today() -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     format!("{:02}/{:02}/{:04}", d, m, year)
+}
+
+// ---------------------------------------------------------------------------
+// Durable Email Queue (`email_jobs`)
+// ---------------------------------------------------------------------------
+
+fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf = [0u8; 4];
+    let mut idx = 0usize;
+    let mut pad = 0usize;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                pad += 1;
+                0
+            }
+            _ => return Err("Invalid base64 character".to_string()),
+        };
+        buf[idx] = val;
+        idx += 1;
+        if idx == 4 {
+            out.push((buf[0] << 2) | (buf[1] >> 4));
+            if pad < 2 {
+                out.push((buf[1] << 4) | (buf[2] >> 2));
+            }
+            if pad < 1 {
+                out.push((buf[2] << 6) | buf[3]);
+            }
+            idx = 0;
+            pad = 0;
+        }
+    }
+    if idx != 0 {
+        return Err("Invalid base64 length".to_string());
+    }
+    Ok(out)
+}
+
+/// Exponential backoff schedule for failed `email_jobs` attempts (`30s, 120s, 600s`).
+pub fn retry_backoff_seconds(attempt: i64) -> i64 {
+    match attempt {
+        ..=1 => 30,
+        2 => 120,
+        _ => 600,
+    }
+}
+
+/// Enqueue an email into `email_jobs` (`status='pending'`) so HTTP handlers
+/// return immediately without blocking on SMTP network round-trips.
+pub async fn enqueue_email(
+    language_id: Option<i64>,
+    to_email: &str,
+    to_name: Option<&str>,
+    reply_to: Option<&str>,
+    subject: &str,
+    body: &str,
+    attachment: Option<(&str, &str, &[u8])>,
+) -> Result<(), String> {
+    let raw_to = to_email.trim();
+    let safe_to = sanitize_smtp_addr(raw_to);
+    if safe_to.is_empty() || raw_to != safe_to || !safe_to.contains('@') {
+        return Err("Invalid recipient email address".to_string());
+    }
+    let safe_name = to_name
+        .map(sanitize_header_value)
+        .filter(|s| !s.is_empty());
+    let safe_reply = reply_to
+        .map(sanitize_smtp_addr)
+        .filter(|s| !s.is_empty() && s.contains('@'));
+    let safe_subject: String = sanitize_header_value(subject).chars().take(255).collect();
+    let (att_name, att_mime, att_b64) = match attachment {
+        Some((name, mime, bytes)) => (
+            Some(sanitize_header_value(name).chars().take(255).collect::<String>()),
+            Some(sanitize_header_value(mime).chars().take(100).collect::<String>()),
+            Some(base64_encode(bytes)),
+        ),
+        None => (None, None, None),
+    };
+    db::query!(
+        "INSERT INTO email_jobs \
+         (language_id, to_email, to_name, reply_to, subject, body, attachment_name, attachment_mime, attachment_b64, status, attempts, max_attempts, next_attempt_at, created_at, updated_at) \
+         VALUES ({language_id}, {safe_to}, {safe_name}, {safe_reply}, {safe_subject}, {body}, {att_name}, {att_mime}, {att_b64}, 'pending', 0, 4, NOW(), NOW(), NOW())"
+    )
+    .insert()
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, db::FromRow)]
+struct EmailJobRow {
+    id: i64,
+    language_id: Option<i64>,
+    to_email: String,
+    to_name: Option<String>,
+    reply_to: Option<String>,
+    subject: String,
+    body: String,
+    attachment_name: Option<String>,
+    attachment_mime: Option<String>,
+    attachment_b64: Option<String>,
+    attempts: i64,
+    max_attempts: i64,
+}
+
+/// Atomically claim and dispatch up to `batch` due `email_jobs` rows.
+/// Returns the number of jobs sent successfully in this batch.
+pub async fn process_pending_email_jobs(batch: i64) -> usize {
+    let limit = batch.clamp(1, 100);
+    let jobs = match db::query!(
+        "SELECT id, language_id, to_email, to_name, reply_to, subject, CAST(body AS CHAR) AS body, \
+                attachment_name, attachment_mime, CAST(attachment_b64 AS CHAR) AS attachment_b64, \
+                attempts, max_attempts \
+         FROM email_jobs \
+         WHERE status = 'pending' AND next_attempt_at <= NOW() \
+         ORDER BY id ASC LIMIT {limit}"
+    )
+    .select_as::<EmailJobRow>()
+    .await
+    {
+        Ok(list) => list,
+        Err(err) => {
+            tracing::warn!(error = %err, "failed querying email_jobs");
+            return 0;
+        }
+    };
+
+    let mut sent_count = 0usize;
+    for job in jobs {
+        let jid = job.id;
+        let claimed = db::query!(
+            "UPDATE email_jobs SET status = 'processing', updated_at = NOW() \
+             WHERE id = {jid} AND status = 'pending'"
+        )
+        .update()
+        .await
+        .unwrap_or(0);
+        if claimed == 0 {
+            continue;
+        }
+
+        let outcome = async {
+            let config = load_smtp_config(job.language_id.unwrap_or(0)).await?;
+            let mut attachments = Vec::new();
+            if let (Some(name), Some(mime), Some(b64)) = (
+                job.attachment_name.as_deref(),
+                job.attachment_mime.as_deref(),
+                job.attachment_b64.as_deref(),
+            ) {
+                let bytes = base64_decode(b64)?;
+                attachments.push(Attachment {
+                    filename: name.to_string(),
+                    content_type: mime.to_string(),
+                    bytes,
+                });
+            }
+            let message = MailMessage {
+                to: job.to_email.clone(),
+                to_name: job.to_name.clone().unwrap_or_default(),
+                subject: job.subject.clone(),
+                html: job.body.clone(),
+                reply_to: job.reply_to.clone(),
+                attachments,
+            };
+            send_mail(&config, &message).await
+        }
+        .await;
+
+        match outcome {
+            Ok(()) => {
+                let _ = db::query!(
+                    "UPDATE email_jobs SET status = 'sent', sent_at = NOW(), last_error = NULL, updated_at = NOW() WHERE id = {jid}"
+                )
+                .update()
+                .await;
+                sent_count += 1;
+            }
+            Err(err) => {
+                let next_attempts = job.attempts + 1;
+                let err_msg: String = err.chars().take(1000).collect();
+                if next_attempts >= job.max_attempts {
+                    let _ = db::query!(
+                        "UPDATE email_jobs SET status = 'failed', attempts = {next_attempts}, last_error = {err_msg}, updated_at = NOW() WHERE id = {jid}"
+                    )
+                    .update()
+                    .await;
+                } else {
+                    let backoff = retry_backoff_seconds(next_attempts);
+                    let _ = db::query!(
+                        "UPDATE email_jobs SET status = 'pending', attempts = {next_attempts}, next_attempt_at = DATE_ADD(NOW(), INTERVAL {backoff} SECOND), last_error = {err_msg}, updated_at = NOW() WHERE id = {jid}"
+                    )
+                    .update()
+                    .await;
+                }
+            }
+        }
+    }
+    sent_count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_vars_escapes_html_but_preserves_valid_verification_link() {
+        let link = "<a href='https://proresume.ir/register/mode/online/verify/abc'><button type=\"button\">Click</button></a>";
+        let rendered = apply_vars(
+            "<p>Hi {customer_name} on {website_title}</p>{verification_link}".to_string(),
+            &[
+                ("customer_name", "<script>alert(1)</script>"),
+                ("website_title", "Pro\"Resume & Co"),
+                ("verification_link", link),
+            ],
+        );
+        assert!(rendered.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(rendered.contains("Pro&quot;Resume &amp; Co"));
+        assert!(rendered.contains(link));
+
+        let spoofed = apply_vars(
+            "{verification_link}".to_string(),
+            &[(
+                "verification_link",
+                "<a href='javascript:alert(1)'>bad</a>",
+            )],
+        );
+        assert!(spoofed.contains("&lt;a href=&#39;") || spoofed.contains("&lt;a href='javascript"));
+    }
+
+    #[test]
+    fn smtp_header_and_address_sanitization_prevents_crlf_and_angle_injection() {
+        assert_eq!(
+            sanitize_header_value("Hello\r\nBcc: evil@attacker.com\0"),
+            "Hello  Bcc: evil@attacker.com"
+        );
+        assert_eq!(
+            sanitize_smtp_addr("user@example.com>\r\nRCPT TO:<evil@x.com"),
+            "user@example.comRCPTTO:evil@x.com"
+        );
+        assert_eq!(
+            mailbox("Alice\r\nBcc: x", "alice@example.com>\r\n"),
+            "\"Alice  Bcc: x\" <alice@example.com>"
+        );
+    }
+
+    #[test]
+    fn base64_and_retry_backoff_work() {
+        let sample = b"ProResume PDF attachment bytes \x00\xff!";
+        let enc = base64_encode(sample);
+        assert_eq!(base64_decode(&enc).unwrap(), sample);
+        assert_eq!(retry_backoff_seconds(1), 30);
+        assert_eq!(retry_backoff_seconds(2), 120);
+        assert_eq!(retry_backoff_seconds(3), 600);
+        assert_eq!(retry_backoff_seconds(4), 600);
+    }
 }

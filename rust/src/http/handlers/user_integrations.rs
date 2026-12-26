@@ -19,7 +19,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::config::site::Site;
-use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
+use crate::http::handlers::user_panel::render_user_panel;
+use crate::support::helpers;
+use crate::support::ssr::{esc, panel_brand, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -119,10 +121,53 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
         .unwrap_or_default();
     let mut prov_opts = String::new();
     let cur_state = u.state.clone().unwrap_or_default();
+    let mut selected_province_id: Option<i64> = None;
     for p in &provinces {
         let pname = p.name.clone().unwrap_or_default();
-        let sel = if pname == cur_state { " selected" } else { "" };
-        prov_opts.push_str(&format!("<option value=\"{}\"{}>{}</option>", esc(&pname), sel, esc(&pname)));
+        let is_sel = pname == cur_state;
+        if is_sel {
+            selected_province_id = Some(p.id);
+        }
+        let sel = if is_sel { " selected" } else { "" };
+        prov_opts.push_str(&format!(
+            "<option value=\"{}\" data-id=\"{}\"{}>{}</option>",
+            esc(&pname),
+            p.id,
+            sel,
+            esc(&pname)
+        ));
+    }
+    let cur_city = u.city.clone().unwrap_or_default();
+    let initial_cities = if let Some(pid) = selected_province_id {
+        db::query!("SELECT id, name FROM cities WHERE province_id = {pid} ORDER BY name ASC")
+            .select_as::<CityRow>()
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut city_opts = String::from("<option value=\"\">--</option>");
+    let mut city_found = cur_city.is_empty();
+    for c in &initial_cities {
+        let cname = c.name.clone().unwrap_or_default();
+        let is_sel = cname == cur_city;
+        if is_sel {
+            city_found = true;
+        }
+        let sel = if is_sel { " selected" } else { "" };
+        city_opts.push_str(&format!(
+            "<option value=\"{}\"{}>{}</option>",
+            esc(&cname),
+            sel,
+            esc(&cname)
+        ));
+    }
+    if !city_found {
+        city_opts.push_str(&format!(
+            "<option value=\"{}\" selected>{}</option>",
+            esc(&cur_city),
+            esc(&cur_city)
+        ));
     }
     let (api_key, app_type, active) = match integ {
         Some(r) => (
@@ -162,8 +207,8 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
     <input type="hidden" name="_token" value="{csrf}">
     <div class="form-grid">
       <div class="field"><label>Specialty</label><input name="specialty" value="{spec}"></div>
-      <div class="field"><label>Province / State</label><select name="state"><option value="">--</option>{prov_opts}</select></div>
-      <div class="field"><label>City</label><input name="city" value="{city}"></div>
+      <div class="field"><label>Province / State</label><select name="state" id="provinceSelect"><option value="">--</option>{prov_opts}</select></div>
+      <div class="field"><label>City</label><select name="city" id="citySelect">{city_opts}</select></div>
       <div class="field"><label>District</label><input name="district" value="{dist}"></div>
       <div class="field"><label>Latitude (-90..90)</label><input name="lat" value="{lat}"></div>
       <div class="field"><label>Longitude (-180..180)</label><input name="lng" value="{lng}"></div>
@@ -171,11 +216,36 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
     <div class="field"><label>Address</label><input name="address" value="{addr}"></div>
     <button class="btn" type="submit">Update Location</button>
   </form>
-</div>"#,
+</div>
+<script>
+(function(){{
+  var p = document.getElementById('provinceSelect');
+  var c = document.getElementById('citySelect');
+  if(!p || !c) return;
+  p.addEventListener('change', function(){{
+    var opt = p.options[p.selectedIndex];
+    var pid = opt ? opt.getAttribute('data-id') : '';
+    c.innerHTML = '<option value="">--</option>';
+    if(!pid) return;
+    fetch('/user/api-integration/cities/' + encodeURIComponent(pid))
+      .then(function(r){{ return r.ok ? r.json() : []; }})
+      .then(function(list){{
+        if(!Array.isArray(list)) return;
+        list.forEach(function(item){{
+          if(!item || !item.name) return;
+          var o = document.createElement('option');
+          o.value = item.name;
+          o.textContent = item.name;
+          c.appendChild(o);
+        }});
+      }})
+      .catch(function(){{}});
+  }});
+}})();
+</script>"#,
         csrf = esc(&csrf),
         api_key = esc(&api_key),
         spec = esc(&u.specialty.unwrap_or_default()),
-        city = esc(&u.city.unwrap_or_default()),
         dist = esc(&u.district.unwrap_or_default()),
         lat = esc(&u.lat.map(|v| v.to_string()).unwrap_or_default()),
         lng = esc(&u.lng.map(|v| v.to_string()).unwrap_or_default()),
@@ -183,12 +253,21 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
     );
     let uname = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
     let nav = user_nav("api", rtl);
-    Ok(render_panel(&PanelPage {
-        title: "API Integration", brand: &brand, user_name: uname.trim(), rtl,
-        base_color: &color, csrf: &csrf,
-        flash_success: session.get::<String>("success").as_deref(),
-        flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
-    }))
+    Ok(render_user_panel(
+        &session,
+        &PanelPage {
+            title: "API Integration",
+            brand: &brand,
+            user_name: uname.trim(),
+            rtl,
+            base_color: &color,
+            csrf: &csrf,
+            flash_success: session.get::<String>("success").as_deref(),
+            flash_error: session.get::<String>("error").as_deref(),
+            nav: &nav,
+            body: &body,
+        },
+    ))
 }
 
 /// `POST /user/api-integration/update`
@@ -326,12 +405,21 @@ pub async fn wm_enamad_index(session: Session, site: Section<Site>) -> laravel::
     );
     let uname = format!("{} {}", u.first_name.as_deref().unwrap_or(""), u.last_name.as_deref().unwrap_or(""));
     let nav = user_nav("wm", rtl);
-    Ok(render_panel(&PanelPage {
-        title: "Watermark & Enamad", brand: &brand, user_name: uname.trim(), rtl,
-        base_color: &color, csrf: &csrf,
-        flash_success: session.get::<String>("success").as_deref(),
-        flash_error: session.get::<String>("error").as_deref(), nav: &nav, body: &body,
-    }))
+    Ok(render_user_panel(
+        &session,
+        &PanelPage {
+            title: "Watermark & Enamad",
+            brand: &brand,
+            user_name: uname.trim(),
+            rtl,
+            base_color: &color,
+            csrf: &csrf,
+            flash_success: session.get::<String>("success").as_deref(),
+            flash_error: session.get::<String>("error").as_deref(),
+            nav: &nav,
+            body: &body,
+        },
+    ))
 }
 
 /// `POST /user/watermark-enamad/update`
@@ -341,16 +429,38 @@ pub async fn wm_enamad_update(session: Session, site: Section<Site>, request: Re
     let f = request.parse::<HashMap<String, String>>().unwrap_or_default();
     let ws: i64 = if f.contains_key("watermark_status") { 1 } else { 0 };
     let wt = f.get("watermark_text").map(|s| s.trim()).unwrap_or("");
-    let wu = f.get("watermark_url").map(|s| s.trim()).unwrap_or("");
+    let raw_wu = f.get("watermark_url").map(|s| s.trim()).unwrap_or("");
+    let wu = if raw_wu.is_empty() {
+        String::new()
+    } else {
+        let checked = helpers::safe_http_url(raw_wu, false);
+        if checked == "#" {
+            session.flash("error", "Watermark URL must start with http:// or https://.");
+            return Ok(Redirect::to("/user/watermark-enamad").into_response());
+        }
+        checked
+    };
     let es: i64 = if f.contains_key("enamad_status") { 1 } else { 0 };
     let esi = f.get("enamad_site_id").map(|s| s.trim()).unwrap_or("");
     let ec = f.get("enamad_code").map(|s| s.trim()).unwrap_or("");
-    db::query!(
-        "UPDATE user_basic_settings SET watermark_status = {ws}, watermark_text = {wt}, watermark_url = {wu}, \
-         enamad_status = {es}, enamad_site_id = {esi}, enamad_code = {ec}, updated_at = NOW() WHERE user_id = {uid}"
-    )
-    .update()
-    .await?;
+    let existing = db::query!("SELECT id FROM user_basic_settings WHERE user_id = {uid} LIMIT 1")
+        .scalar::<i64>()
+        .await?;
+    if existing.is_some() {
+        db::query!(
+            "UPDATE user_basic_settings SET watermark_status = {ws}, watermark_text = {wt}, watermark_url = {wu}, \
+             enamad_status = {es}, enamad_site_id = {esi}, enamad_code = {ec}, updated_at = NOW() WHERE user_id = {uid}"
+        )
+        .update()
+        .await?;
+    } else {
+        db::query!(
+            "INSERT INTO user_basic_settings (user_id, watermark_status, watermark_text, watermark_url, enamad_status, enamad_site_id, enamad_code, created_at, updated_at) \
+             VALUES ({uid}, {ws}, {wt}, {wu}, {es}, {esi}, {ec}, NOW(), NOW())"
+        )
+        .insert()
+        .await?;
+    }
     session.flash("success", "Watermark & Enamad settings saved.");
     Ok(Redirect::to("/user/watermark-enamad").into_response())
 }

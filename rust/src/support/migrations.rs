@@ -71,5 +71,31 @@ pub async fn ensure_schema() -> laravel::Result<()> {
     .statement()
     .await?;
 
+    db::query!(
+        "CREATE TABLE IF NOT EXISTS email_jobs (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            language_id BIGINT NULL,
+            to_email VARCHAR(255) NOT NULL,
+            to_name VARCHAR(255) NULL,
+            reply_to VARCHAR(255) NULL,
+            subject VARCHAR(255) NOT NULL,
+            body LONGTEXT NOT NULL,
+            attachment_name VARCHAR(255) NULL,
+            attachment_mime VARCHAR(100) NULL,
+            attachment_b64 LONGTEXT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'pending',
+            attempts INT NOT NULL DEFAULT 0,
+            max_attempts INT NOT NULL DEFAULT 4,
+            next_attempt_at DATETIME NOT NULL,
+            last_error TEXT NULL,
+            sent_at DATETIME NULL,
+            created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_email_jobs_poll (status, next_attempt_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    )
+    .statement()
+    .await?;
+
     Ok(())
 }

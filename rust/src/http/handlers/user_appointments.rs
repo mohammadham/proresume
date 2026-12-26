@@ -1,9 +1,11 @@
 //! User Panel End-to-End Appointment Management (`نوبت‌دهی`, SSR):
 //! - `GET /user/appointments` (`appointments_index`)
+//! - `GET /user/appointment/{id}` (`appointment_detail`)
+//! - `POST /user/appointment/reschedule/{id}` (`appointment_reschedule`)
 //! - `GET /user/appointments/export` (`appointments_export`)
 //! - `POST /user/appointments/{id}/status` (`appointments_status`)
 //! - `POST /user/appointments/{id}/payment` (`appointments_payment`)
-//! - `GET /user/time-slots`, `POST /user/time-slots/store`, `POST /user/time-slots/generate`, `POST /user/time-slots/{id}/delete`
+//! - `GET /user/time-slots`, `POST /user/time-slots/store`, `POST /user/time-slots/update/{id}`, `POST /user/time-slots/generate`, `POST /user/time-slots/{id}/delete`
 //! - `GET /user/appointment-settings`, `POST /user/appointment-settings/update`, `POST /user/appointment-settings/reset-serial`
 //! - `POST /user/appointment-categories/store`, `POST /user/appointment-categories/{id}/delete`
 //! - `GET /user/days`, `POST /user/days/{id}/toggle`
@@ -21,8 +23,8 @@ use serde::Serialize;
 use crate::config::site::Site;
 use crate::support::helpers;
 use crate::support::jalali::{
-    format_jalali_iso, format_jalali_long_fa, normalize_digits, parse_iso_date, persian_weekday,
-    to_persian_digits,
+    english_weekday_from_iso, format_jalali_iso, format_jalali_long_fa, normalize_digits,
+    parse_iso_date, persian_weekday, to_persian_digits,
 };
 use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
 
@@ -379,12 +381,13 @@ pub async fn appointments_index(
 
         tr_html.push_str(&format!(
             "<tr>\
-               <td><strong dir=\"ltr\">{code}</strong><br><small style=\"color:var(--muted)\">#{serial}</small></td>\
+               <td><a href=\"/user/appointment/{id}\" style=\"color:var(--accent);text-decoration:none\"><strong dir=\"ltr\">{code}</strong></a><br><small style=\"color:var(--muted)\">#{serial}</small></td>\
                <td><strong>{cname}</strong><br><small dir=\"ltr\">{phone}</small></td>\
                <td>{srv}</td>\
                <td>{date_cell}<div dir=\"ltr\" style=\"font-weight:600;margin-top:2px\">{slot}</div></td>\
                <td><div>{fee}</div>{pay_badge}<form method=\"post\" action=\"/user/appointments/{id}/payment\" style=\"margin-top:4px\"><input type=\"hidden\" name=\"_token\" value=\"{csrf}\"><input type=\"hidden\" name=\"payment_status\" value=\"{next_pay}\"><button class=\"btn btn-outline\" style=\"padding:3px 8px;font-size:11.5px\" type=\"submit\">{pay_btn_lbl}</button></form></td>\
                <td>{status_badge}<div style=\"display:flex;gap:4px;flex-wrap:wrap;margin-top:6px\">\
+                 <a class=\"btn btn-outline\" style=\"padding:4px 8px;font-size:11.5px\" href=\"/user/appointment/{id}\">{detail_lbl}</a>\
                  <form method=\"post\" action=\"/user/appointments/{id}/status\" style=\"display:inline\"><input type=\"hidden\" name=\"_token\" value=\"{csrf}\"><input type=\"hidden\" name=\"status\" value=\"2\"><button class=\"btn\" style=\"padding:4px 8px;font-size:11.5px\" type=\"submit\">{approve_lbl}</button></form>\
                  <form method=\"post\" action=\"/user/appointments/{id}/status\" style=\"display:inline\"><input type=\"hidden\" name=\"_token\" value=\"{csrf}\"><input type=\"hidden\" name=\"status\" value=\"3\"><button class=\"btn btn-outline\" style=\"padding:4px 8px;font-size:11.5px\" type=\"submit\">{done_lbl}</button></form>\
                  <form method=\"post\" action=\"/user/appointments/{id}/status\" style=\"display:inline\"><input type=\"hidden\" name=\"_token\" value=\"{csrf}\"><input type=\"hidden\" name=\"status\" value=\"4\"><button class=\"btn btn-outline\" style=\"padding:4px 8px;font-size:11.5px;color:#b91c1c\" type=\"submit\">{cancel_lbl}</button></form>\
@@ -405,6 +408,7 @@ pub async fn appointments_index(
             next_pay = next_pay,
             pay_btn_lbl = esc(pay_btn_lbl),
             status_badge = status_badge,
+            detail_lbl = if rtl { "جزئیات" } else { "Details" },
             approve_lbl = if rtl { "تایید" } else { "Approve" },
             done_lbl = if rtl { "تکمیل" } else { "Complete" },
             cancel_lbl = if rtl { "لغو" } else { "Cancel" },
@@ -659,6 +663,340 @@ pub async fn appointments_payment(
     Ok(Redirect::to("/user/appointments").into_response())
 }
 
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct AppointmentDetailRow {
+    id: i64,
+    serial_number: Option<String>,
+    tracking_code: Option<String>,
+    name: Option<String>,
+    phone: Option<String>,
+    email: Option<String>,
+    date: Option<String>,
+    time: Option<String>,
+    service_name: Option<String>,
+    duration_minutes: i64,
+    total_amount: Option<String>,
+    due_amount: Option<String>,
+    currency: Option<String>,
+    notes: Option<String>,
+    cancel_reason: Option<String>,
+    status: i64,
+    payment_status: i64,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+}
+
+/// `GET /user/appointment/{id}` — Provider Appointment Details & Reschedule view.
+pub async fn appointment_detail(
+    session: Session,
+    site: Section<Site>,
+    Params(id): Params<i64>,
+) -> laravel::Result<Response> {
+    let u = match require_user(&session, &site).await {
+        Ok(v) => v,
+        Err(r) => return Ok(r),
+    };
+    let uid = u.id;
+    let (brand, color, rtl) = panel_brand(&session).await;
+    let csrf = session.token();
+
+    let row = db::query!(
+        "SELECT ab.id, ab.serial_number, ab.tracking_code, ab.name, \
+                COALESCE(NULLIF(ab.phone, ''), c.contact_number, '') AS phone, \
+                ab.email, CAST(ab.date AS CHAR) AS date, ab.time, \
+                COALESCE(NULLIF(ab.service_name, ''), cat.name, '') AS service_name, \
+                COALESCE(ab.duration_minutes, 30) AS duration_minutes, \
+                CAST(ab.total_amount AS CHAR) AS total_amount, \
+                CAST(ab.due_amount AS CHAR) AS due_amount, \
+                ab.currency, \
+                COALESCE(NULLIF(CAST(ab.notes AS CHAR), ''), CAST(ab.details AS CHAR), '') AS notes, \
+                ab.cancel_reason, COALESCE(ab.status, 1) AS status, ab.payment_status, \
+                DATE_FORMAT(ab.created_at, '%Y-%m-%d %H:%i') AS created_at, \
+                DATE_FORMAT(ab.updated_at, '%Y-%m-%d %H:%i') AS updated_at \
+         FROM appointment_bookings ab \
+         LEFT JOIN customers c ON c.id = ab.customer_id \
+         LEFT JOIN categories cat ON cat.id = CAST(NULLIF(ab.category_id, '') AS UNSIGNED) \
+         WHERE ab.id = {id} AND ab.user_id = {uid} LIMIT 1"
+    )
+    .select_one_as::<AppointmentDetailRow>()
+    .await?;
+    let Some(b) = row else {
+        return Err(laravel::abort(404));
+    };
+
+    let mut slots = db::query!(
+        "SELECT id, day, start, end, max_booking FROM user_time_slots WHERE user_id = {uid} ORDER BY start ASC, id ASC"
+    )
+    .select_as::<TimeSlotRow>()
+    .await
+    .unwrap_or_default();
+    slots.sort_by_key(|s| (weekday_rank(s.day.as_deref().unwrap_or("")), s.start.clone().unwrap_or_default(), s.id));
+
+    let mut slot_opts = String::new();
+    for s in &slots {
+        let day_en = s.day.as_deref().unwrap_or("");
+        let st = s.start.as_deref().unwrap_or("");
+        let en = s.end.as_deref().unwrap_or("");
+        let cap = effective_capacity(s.max_booking);
+        let label = format!("{day_en}: {st} - {en} (cap {cap})");
+        slot_opts.push_str(&format!("<option value=\"{}\">{}</option>", s.id, esc(&label)));
+    }
+
+    let code = b.tracking_code.as_deref().filter(|s| !s.is_empty()).unwrap_or("—");
+    let serial = b.serial_number.as_deref().filter(|s| !s.is_empty()).unwrap_or("—");
+    let iso_date = b.date.as_deref().unwrap_or("");
+    let jalali = format_jalali_long_fa(iso_date).unwrap_or_default();
+    let date_display = if jalali.is_empty() {
+        iso_date.to_string()
+    } else {
+        format!("{jalali} ({iso_date})")
+    };
+
+    let status_badge = match b.status {
+        1 => format!("<span class=\"badge badge-warn\">{}</span>", if rtl { "در انتظار تایید" } else { "Pending" }),
+        2 => format!("<span class=\"badge badge-ok\">{}</span>", if rtl { "تایید شده" } else { "Approved" }),
+        3 => format!("<span class=\"badge badge-ok\">{}</span>", if rtl { "تکمیل شده" } else { "Completed" }),
+        _ => format!("<span class=\"badge badge-err\">{}</span>", if rtl { "لغو شده" } else { "Cancelled" }),
+    };
+    let pay_badge = if b.payment_status == 2 {
+        format!("<span class=\"badge badge-ok\">{}</span>", if rtl { "پرداخت شده" } else { "Paid" })
+    } else {
+        format!("<span class=\"badge badge-warn\">{}</span>", if rtl { "پرداخت نشده" } else { "Unpaid" })
+    };
+
+    let ics_link = match (u.username.as_deref().filter(|s| !s.is_empty()), b.tracking_code.as_deref().filter(|s| !s.is_empty())) {
+        (Some(un), Some(tc)) => format!(
+            "<a class=\"btn btn-outline\" href=\"/{}/appointment/ics/{}\">{}</a>",
+            esc(un),
+            esc(tc),
+            if rtl { "دانلود تقویم (.ics)" } else { "Download .ics" }
+        ),
+        _ => String::new(),
+    };
+
+    let resched_card = if slots.is_empty() {
+        format!(
+            "<div class=\"card\"><p>{}</p></div>",
+            if rtl { "برای جابجایی نوبت، ابتدا بازه زمانی تعریف کنید." } else { "Configure time slots first to reschedule." }
+        )
+    } else {
+        format!(
+            r#"<div class="card">
+  <h3 style="margin-top:0">{resched_h}</h3>
+  <form method="post" action="/user/appointment/reschedule/{id}">
+    <input type="hidden" name="_token" value="{csrf}">
+    <div class="form-grid">
+      <div class="field"><label>{new_dt_lbl}</label><input type="date" name="date" value="{iso_date}" required></div>
+      <div class="field"><label>{new_sl_lbl}</label><select name="slot_id" required>{slot_opts}</select></div>
+    </div>
+    <button class="btn" type="submit">{resched_btn}</button>
+  </form>
+</div>"#,
+            resched_h = if rtl { "تغییر زمان نوبت (Reschedule)" } else { "Reschedule Appointment" },
+            id = b.id,
+            csrf = esc(&csrf),
+            new_dt_lbl = if rtl { "تاریخ جدید *" } else { "New Date *" },
+            iso_date = esc(iso_date),
+            new_sl_lbl = if rtl { "بازه زمانی جدید (مطابق روز هفته) *" } else { "New Time Slot (must match weekday) *" },
+            slot_opts = slot_opts,
+            resched_btn = if rtl { "ذخیره زمان جدید" } else { "Save New Schedule" },
+        )
+    };
+
+    let body = format!(
+        r#"<div class="card">
+  <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
+    <div>
+      <a class="btn btn-outline" href="/user/appointments">{back_lbl}</a>
+      {ics_link}
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">{status_badge}{pay_badge}</div>
+  </div>
+  <h2 style="margin:0 0 14px">{hdr_lbl} <span dir="ltr">{code}</span> (#{serial})</h2>
+  <div class="form-grid">
+    <div><strong>{k_name}:</strong> {v_name}</div>
+    <div><strong>{k_phone}:</strong> <span dir="ltr">{v_phone}</span></div>
+    <div><strong>{k_email}:</strong> <span dir="ltr">{v_email}</span></div>
+    <div><strong>{k_srv}:</strong> {v_srv} ({dur} min)</div>
+    <div><strong>{k_date}:</strong> {v_date}</div>
+    <div><strong>{k_slot}:</strong> <span dir="ltr">{v_slot}</span></div>
+    <div><strong>{k_fee}:</strong> {v_fee} {v_cur}</div>
+    <div><strong>{k_created}:</strong> <span dir="ltr">{v_created}</span></div>
+  </div>
+  <p style="margin-top:12px"><strong>{k_notes}:</strong> {v_notes}</p>
+  {cancel_p}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+    <form method="post" action="/user/appointments/{id}/status" style="display:inline"><input type="hidden" name="_token" value="{csrf}"><input type="hidden" name="status" value="2"><button class="btn" type="submit">{approve_lbl}</button></form>
+    <form method="post" action="/user/appointments/{id}/status" style="display:inline"><input type="hidden" name="_token" value="{csrf}"><input type="hidden" name="status" value="3"><button class="btn btn-outline" type="submit">{done_lbl}</button></form>
+    <form method="post" action="/user/appointments/{id}/status" style="display:inline"><input type="hidden" name="_token" value="{csrf}"><input type="hidden" name="status" value="4"><button class="btn btn-outline" style="color:#b91c1c" type="submit">{cancel_lbl}</button></form>
+  </div>
+</div>
+{resched_card}"#,
+        back_lbl = if rtl { "← بازگشت به نوبت‌ها" } else { "← Back to Appointments" },
+        ics_link = ics_link,
+        status_badge = status_badge,
+        pay_badge = pay_badge,
+        hdr_lbl = if rtl { "جزئیات نوبت" } else { "Appointment" },
+        code = esc(code),
+        serial = esc(serial),
+        k_name = if rtl { "نام" } else { "Customer" },
+        v_name = esc(b.name.as_deref().unwrap_or("—")),
+        k_phone = if rtl { "موبایل" } else { "Phone" },
+        v_phone = esc(b.phone.as_deref().unwrap_or("—")),
+        k_email = if rtl { "ایمیل" } else { "Email" },
+        v_email = esc(b.email.as_deref().unwrap_or("—")),
+        k_srv = if rtl { "خدمت" } else { "Service" },
+        v_srv = esc(b.service_name.as_deref().filter(|s| !s.is_empty()).unwrap_or("—")),
+        dur = b.duration_minutes,
+        k_date = if rtl { "تاریخ" } else { "Date" },
+        v_date = esc(&date_display),
+        k_slot = if rtl { "ساعت" } else { "Time Slot" },
+        v_slot = esc(b.time.as_deref().unwrap_or("—")),
+        k_fee = if rtl { "مبلغ" } else { "Amount" },
+        v_fee = esc(b.total_amount.as_deref().unwrap_or("0")),
+        v_cur = esc(b.currency.as_deref().unwrap_or("")),
+        k_created = if rtl { "تاریخ ثبت" } else { "Created" },
+        v_created = esc(b.created_at.as_deref().unwrap_or("—")),
+        k_notes = if rtl { "یادداشت" } else { "Notes" },
+        v_notes = esc(b.notes.as_deref().filter(|s| !s.is_empty()).unwrap_or("—")),
+        cancel_p = b.cancel_reason.as_deref().filter(|s| !s.trim().is_empty()).map(|r| format!("<p><strong>{}:</strong> {}</p>", if rtl { "دلیل لغو" } else { "Cancel Reason" }, esc(r))).unwrap_or_default(),
+        id = b.id,
+        csrf = esc(&csrf),
+        approve_lbl = if rtl { "تایید" } else { "Approve" },
+        done_lbl = if rtl { "تکمیل" } else { "Complete" },
+        cancel_lbl = if rtl { "لغو" } else { "Cancel" },
+        resched_card = resched_card,
+    );
+
+    let nav = user_nav("appointments", rtl);
+    Ok(render_panel(&PanelPage {
+        title: if rtl { "جزئیات نوبت" } else { "Appointment Details" },
+        brand: &brand,
+        user_name: &user_display(&u),
+        rtl,
+        base_color: &color,
+        csrf: &csrf,
+        flash_success: session.get::<String>("success").as_deref(),
+        flash_error: session.get::<String>("error").as_deref(),
+        nav: &nav,
+        body: &body,
+    }))
+}
+
+/// `POST /user/appointment/reschedule/{id}` — Reschedule booking with weekday & capacity check.
+pub async fn appointment_reschedule(
+    session: Session,
+    site: Section<Site>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let u = match require_user(&session, &site).await {
+        Ok(v) => v,
+        Err(r) => return Ok(r),
+    };
+    let uid = u.id;
+    let owns = db::query!("SELECT id FROM appointment_bookings WHERE id = {id} AND user_id = {uid} LIMIT 1")
+        .scalar::<i64>()
+        .await?;
+    if owns.is_none() {
+        return Err(laravel::abort(404));
+    }
+
+    let f = request.parse::<HashMap<String, String>>().unwrap_or_default();
+    let date = normalize_digits(f.get("date").map(|s| s.trim()).unwrap_or(""));
+    let slot_id: i64 = f
+        .get("slot_id")
+        .and_then(|s| normalize_digits(s.trim()).parse().ok())
+        .unwrap_or(0);
+    let back_url = format!("/user/appointment/{id}");
+
+    if !is_valid_iso_date(&date) || slot_id <= 0 {
+        session.flash("error", "Valid date (YYYY-MM-DD) and time slot are required.");
+        return Ok(Redirect::to(&back_url).into_response());
+    }
+    let Some(wd) = english_weekday_from_iso(&date) else {
+        session.flash("error", "Invalid date.");
+        return Ok(Redirect::to(&back_url).into_response());
+    };
+    let wd_low = wd.to_lowercase();
+
+    enum ReschedOutcome {
+        Ok,
+        Err(&'static str),
+    }
+
+    let outcome = db::transaction(async |tx| -> laravel::Result<ReschedOutcome> {
+        let is_hol = db::query!(
+            tx,
+            "SELECT COUNT(*) FROM user_holidays WHERE user_id = {uid} AND date = {date}"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0) > 0;
+        if is_hol {
+            return Ok(ReschedOutcome::Err("Selected date is marked as a holiday."));
+        }
+        let is_wknd = db::query!(
+            tx,
+            "SELECT weekend FROM user_days WHERE user_id = {uid} AND LOWER(day) = {wd_low} LIMIT 1"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0) == 1;
+        if is_wknd {
+            return Ok(ReschedOutcome::Err("Selected weekday is closed (weekend)."));
+        }
+
+        let slot = db::query!(
+            tx,
+            "SELECT id, day, start, end, max_booking FROM user_time_slots WHERE id = {slot_id} AND user_id = {uid} LIMIT 1 FOR UPDATE"
+        )
+        .select_one_as::<TimeSlotRow>()
+        .await?;
+        let Some(slot) = slot else {
+            return Ok(ReschedOutcome::Err("Time slot not found."));
+        };
+        if slot.day.as_deref().unwrap_or("").trim().to_lowercase() != wd_low {
+            return Ok(ReschedOutcome::Err("Selected time slot does not belong to that weekday."));
+        }
+        let slot_label = format!(
+            "{} - {}",
+            slot.start.as_deref().unwrap_or(""),
+            slot.end.as_deref().unwrap_or("")
+        );
+        let taken = db::query!(
+            tx,
+            "SELECT COUNT(*) FROM appointment_bookings \
+             WHERE user_id = {uid} AND date = {date} AND time = {slot_label} AND status IN (1, 2, 3) AND id <> {id}"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+        if taken >= effective_capacity(slot.max_booking) {
+            return Ok(ReschedOutcome::Err("Target slot is already at full capacity."));
+        }
+        db::query!(
+            tx,
+            "UPDATE appointment_bookings SET date = {date}, time = {slot_label}, updated_at = NOW() WHERE id = {id} AND user_id = {uid}"
+        )
+        .update()
+        .await?;
+        Ok(ReschedOutcome::Ok)
+    })
+    .await?;
+
+    match outcome {
+        ReschedOutcome::Ok => session.flash("success", "Appointment rescheduled."),
+        ReschedOutcome::Err(msg) => session.flash("error", msg),
+    }
+    Ok(Redirect::to(&back_url).into_response())
+}
+
+/// Pure overlap predicate for half-open `[start, end)` minute intervals.
+pub fn ranges_overlap(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> bool {
+    a_start < b_end && a_end > b_start
+}
+
 /// `GET /user/time-slots`
 pub async fn time_slots_index(session: Session, site: Section<Site>) -> laravel::Result<Response> {
     let u = match require_user(&session, &site).await {
@@ -712,18 +1050,35 @@ pub async fn time_slots_index(session: Session, site: Section<Site>) -> laravel:
                 format!("Cap: {cap}")
             };
             items.push_str(&format!(
-                "<div style=\"display:inline-flex;align-items:center;gap:8px;padding:7px 11px;border:1px solid var(--border);border-radius:10px;background:#f8fafc\">\
+                "<div style=\"display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;padding:7px 11px;border:1px solid var(--border);border-radius:10px;background:#f8fafc\">\
                    <span dir=\"ltr\" style=\"font-weight:700\">{} - {}</span>\
                    <span class=\"badge badge-ok\">{cap_lbl}</span>\
-                   <form method=\"post\" action=\"/user/time-slots/{}/delete\" style=\"display:inline\">\
+                   <details style=\"display:inline-block\">\
+                     <summary style=\"cursor:pointer;font-size:11.5px;font-weight:600;color:var(--accent)\">{edit_lbl}</summary>\
+                     <form method=\"post\" action=\"/user/time-slots/update/{sid}\" style=\"display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center\">\
+                       <input type=\"hidden\" name=\"_token\" value=\"{csrf}\">\
+                       <input type=\"hidden\" name=\"day\" value=\"{wd_val}\">\
+                       <input type=\"time\" name=\"start\" value=\"{st_val}\" required style=\"padding:3px 6px\">\
+                       <input type=\"time\" name=\"end\" value=\"{en_val}\" required style=\"padding:3px 6px\">\
+                       <input type=\"number\" name=\"max_booking\" value=\"{cap}\" min=\"1\" max=\"500\" style=\"width:62px;padding:3px 6px\" required>\
+                       <button type=\"submit\" class=\"btn\" style=\"padding:3px 8px;font-size:11.5px\">{save_lbl}</button>\
+                     </form>\
+                   </details>\
+                   <form method=\"post\" action=\"/user/time-slots/{sid}/delete\" style=\"display:inline\">\
                      <input type=\"hidden\" name=\"_token\" value=\"{csrf}\">\
                      <button type=\"submit\" class=\"btn btn-outline\" style=\"padding:2px 8px;font-size:11.5px;color:#b91c1c\">{del_lbl}</button>\
                    </form>\
                  </div>",
                 esc(s.start.as_deref().unwrap_or("")),
                 esc(s.end.as_deref().unwrap_or("")),
-                s.id,
+                sid = s.id,
                 csrf = esc(&csrf),
+                wd_val = esc(wd),
+                st_val = esc(s.start.as_deref().unwrap_or("09:00")),
+                en_val = esc(s.end.as_deref().unwrap_or("09:30")),
+                cap = cap,
+                edit_lbl = if rtl { "ویرایش" } else { "Edit" },
+                save_lbl = if rtl { "ذخیره" } else { "Save" },
                 del_lbl = if rtl { "حذف" } else { "Delete" },
             ));
         }
@@ -845,6 +1200,26 @@ pub async fn time_slots_store(
         .unwrap_or(1)
         .clamp(1, 500);
 
+    let day_low = day.to_lowercase();
+    let existing = db::query!(
+        "SELECT id, day, start, end, max_booking FROM user_time_slots WHERE user_id = {uid} AND LOWER(day) = {day_low}"
+    )
+    .select_as::<TimeSlotRow>()
+    .await?;
+    let overlaps = existing.iter().any(|s| {
+        match (
+            s.start.as_deref().and_then(parse_hhmm_minutes),
+            s.end.as_deref().and_then(parse_hhmm_minutes),
+        ) {
+            (Some(ea), Some(eb)) => ranges_overlap(sm, em, ea, eb),
+            _ => false,
+        }
+    });
+    if overlaps {
+        session.flash("error", "Time slot overlaps with an existing slot on this day.");
+        return Ok(Redirect::to("/user/time-slots").into_response());
+    }
+
     db::query!(
         "INSERT INTO user_time_slots (user_id, day, start, end, max_booking, created_at, updated_at) \
          VALUES ({uid}, {day}, {start}, {end}, {max_booking}, NOW(), NOW())"
@@ -852,6 +1227,80 @@ pub async fn time_slots_store(
     .insert()
     .await?;
     session.flash("success", "Time slot added.");
+    Ok(Redirect::to("/user/time-slots").into_response())
+}
+
+/// `POST /user/time-slots/update/{id}` — Edit time slot with overlap guard.
+pub async fn time_slots_update(
+    session: Session,
+    site: Section<Site>,
+    Params(id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let u = match require_user(&session, &site).await {
+        Ok(v) => v,
+        Err(r) => return Ok(r),
+    };
+    let uid = u.id;
+    let owns = db::query!("SELECT id FROM user_time_slots WHERE id = {id} AND user_id = {uid} LIMIT 1")
+        .scalar::<i64>()
+        .await?;
+    if owns.is_none() {
+        session.flash("error", "Time slot not found.");
+        return Ok(Redirect::to("/user/time-slots").into_response());
+    }
+
+    let f = request.parse::<HashMap<String, String>>().unwrap_or_default();
+    let Some(day) = f.get("day").and_then(|d| canonical_weekday(d)) else {
+        session.flash("error", "Invalid weekday.");
+        return Ok(Redirect::to("/user/time-slots").into_response());
+    };
+    let start_raw = f.get("start").map(|s| s.trim()).unwrap_or("");
+    let end_raw = f.get("end").map(|s| s.trim()).unwrap_or("");
+    let (Some(sm), Some(em)) = (parse_hhmm_minutes(start_raw), parse_hhmm_minutes(end_raw)) else {
+        session.flash("error", "Invalid start or end time (expected HH:MM).");
+        return Ok(Redirect::to("/user/time-slots").into_response());
+    };
+    if em <= sm {
+        session.flash("error", "End time must be after start time.");
+        return Ok(Redirect::to("/user/time-slots").into_response());
+    }
+    let start = format_minutes_hhmm(sm);
+    let end = format_minutes_hhmm(em);
+    let max_booking: i64 = f
+        .get("max_booking")
+        .and_then(|s| normalize_digits(s.trim()).parse().ok())
+        .unwrap_or(1)
+        .clamp(1, 500);
+
+    let day_low = day.to_lowercase();
+    let existing = db::query!(
+        "SELECT id, day, start, end, max_booking FROM user_time_slots \
+         WHERE user_id = {uid} AND LOWER(day) = {day_low} AND id <> {id}"
+    )
+    .select_as::<TimeSlotRow>()
+    .await?;
+    let overlaps = existing.iter().any(|s| {
+        match (
+            s.start.as_deref().and_then(parse_hhmm_minutes),
+            s.end.as_deref().and_then(parse_hhmm_minutes),
+        ) {
+            (Some(ea), Some(eb)) => ranges_overlap(sm, em, ea, eb),
+            _ => false,
+        }
+    });
+    if overlaps {
+        session.flash("error", "Updated slot overlaps with an existing slot on this day.");
+        return Ok(Redirect::to("/user/time-slots").into_response());
+    }
+
+    db::query!(
+        "UPDATE user_time_slots SET day = {day}, start = {start}, end = {end}, max_booking = {max_booking}, updated_at = NOW() \
+         WHERE id = {id} AND user_id = {uid}"
+    )
+    .update()
+    .await?;
+    session.flash("success", "Time slot updated.");
     Ok(Redirect::to("/user/time-slots").into_response())
 }
 
@@ -1521,5 +1970,16 @@ mod tests {
         assert_eq!(csv_safe_cell("\t=1+1"), "\"'\t=1+1\"");
         assert_eq!(csv_safe_cell("\n@SUM(A1)"), "\"'\n@SUM(A1)\"");
         assert_eq!(csv_safe_cell("Hello \"World\""), "\"Hello \"\"World\"\"\"");
+    }
+
+    #[test]
+    fn ranges_overlap_detects_partial_and_full_overlaps_but_allows_adjacent() {
+        // Adjacent slots do not overlap
+        assert!(!ranges_overlap(540, 570, 570, 600));
+        assert!(!ranges_overlap(570, 600, 540, 570));
+        // Partial / contained overlaps
+        assert!(ranges_overlap(540, 580, 570, 600));
+        assert!(ranges_overlap(540, 600, 550, 580));
+        assert!(ranges_overlap(550, 580, 540, 600));
     }
 }

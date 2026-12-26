@@ -13,6 +13,7 @@ use crate::config::site::Site;
 use crate::http::handlers::front_api;
 use crate::support::captcha;
 use crate::support::helpers;
+use crate::support::rbac;
 
 fn push_error(errors: &mut Map<String, Value>, field: &str, message: impl Into<String>) {
     let entry = errors
@@ -276,20 +277,18 @@ pub async fn enamad_logo() -> laravel::Result<Response> {
     .into_response())
 }
 
-async fn require_active_admin(session: &Session) -> bool {
-    let Some(aid) = session.get::<i64>("admin_id") else {
-        return false;
-    };
+async fn require_active_admin_id(session: &Session) -> Option<i64> {
+    let aid = session.get::<i64>("admin_id")?;
     let status = db::query!("SELECT status FROM admins WHERE id = {aid} LIMIT 1")
         .scalar::<i64>()
         .await
         .ok()
         .flatten();
     if status == Some(1) {
-        true
+        Some(aid)
     } else {
         session.forget("admin_id");
-        false
+        None
     }
 }
 
@@ -302,8 +301,14 @@ pub async fn enamad_verify(
             .into_response()
             .with_status(status)
     };
-    if !require_active_admin(&session).await {
+    let Some(aid) = require_active_admin_id(&session).await else {
         return Ok(fail(StatusCode::FORBIDDEN, "Unauthorized".to_string()));
+    };
+    if !rbac::admin_has_permission(aid, "Settings").await {
+        return Ok(fail(
+            StatusCode::FORBIDDEN,
+            "Forbidden: missing Settings permission".to_string(),
+        ));
     }
     let row = enamad_row().await?;
     let Some(bs) = row else {

@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+
+use laravel::http::UploadedFile;
 use serde_json::{json, Value};
 
 /// Laravel's validation summary message: the first error, plus
@@ -272,6 +275,294 @@ pub fn inspect_image_magic_bytes(bytes: &[u8], allow_gif_webp: bool) -> Option<&
         }
     }
     None
+}
+
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn contains_pdf_js_action(bytes: &[u8]) -> bool {
+    if contains_ascii_ci(bytes, b"/javascript") {
+        return true;
+    }
+    bytes.windows(4).any(|w| {
+        w[..3].eq_ignore_ascii_case(b"/js")
+            && matches!(w[3], b' ' | b'\t' | b'\r' | b'\n' | b'(' | b'<' | b'/' | b'[')
+    })
+}
+
+/// Verify PDF magic header (`%PDF-`), `%%EOF` trailer in tail 4096 bytes,
+/// size `1..=10 MiB`, and absence of active HTML/PHP/SVG/JavaScript payloads.
+pub fn inspect_pdf_magic_bytes(bytes: &[u8]) -> Option<&'static str> {
+    const MAX_PDF_BYTES: usize = 10 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_PDF_BYTES {
+        return None;
+    }
+    if !bytes.starts_with(b"%PDF-") {
+        return None;
+    }
+    let tail = &bytes[bytes.len().saturating_sub(4096)..];
+    if !tail.windows(5).any(|w| w == b"%%EOF") {
+        return None;
+    }
+    if contains_ascii_ci(bytes, b"<script")
+        || contains_ascii_ci(bytes, b"<html")
+        || contains_ascii_ci(bytes, b"<!doctype")
+        || contains_ascii_ci(bytes, b"<?php")
+        || contains_ascii_ci(bytes, b"<svg")
+        || contains_pdf_js_action(bytes)
+    {
+        return None;
+    }
+    Some("pdf")
+}
+
+fn is_safe_rel_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains('\\')
+        && !rel.contains('\0')
+        && !rel.starts_with('/')
+        && !rel.to_ascii_lowercase().contains("%2e")
+        && rel
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// Anchor a relative upload directory under `<CARGO_MANIFEST_DIR>/../public/<rel_dir>`.
+/// Strips/ignores unsafe segments (`..`, `.`, `\`) so traversal is impossible.
+pub fn public_upload_dir(rel_dir: &str) -> PathBuf {
+    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public");
+    let clean = rel_dir.trim().trim_start_matches('/');
+    for seg in clean.split('/') {
+        if !seg.is_empty() && seg != "." && seg != ".." && !seg.contains('\\') && !seg.contains('\0') {
+            dir.push(seg);
+        }
+    }
+    dir
+}
+
+fn compact_upload_filename(short_prefix: &str, ext: &str) -> String {
+    let mut p: String = short_prefix
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(6)
+        .collect();
+    if p.is_empty() {
+        p = "up".to_string();
+    }
+    let rand = laravel::str::random(16).to_ascii_lowercase();
+    format!("{}_{}.{}", p, rand, ext)
+}
+
+/// Validate image magic bytes (never trusting MIME/extension), enforce `max_bytes`,
+/// and write a compact (`<= 40` char) filename into `public_upload_dir(rel_dir)`.
+pub async fn save_validated_image_upload(
+    file: &UploadedFile,
+    rel_dir: &str,
+    short_prefix: &str,
+    allow_gif_webp: bool,
+    max_bytes: usize,
+) -> Result<String, &'static str> {
+    let rel_norm = rel_dir.trim().trim_start_matches('/');
+    if !is_safe_rel_path(rel_norm) {
+        return Err("Invalid upload directory.");
+    }
+    if max_bytes == 0 || file.size() == 0 || file.size() > max_bytes as u64 {
+        return Err("Image size is empty or exceeds the allowed limit.");
+    }
+    let bytes = file
+        .bytes()
+        .await
+        .map_err(|_| "Could not read uploaded image.")?;
+    if bytes.is_empty() || bytes.len() > max_bytes {
+        return Err("Image size is empty or exceeds the allowed limit.");
+    }
+    let ext = match inspect_image_magic_bytes(&bytes, allow_gif_webp) {
+        Some("image/jpeg") => "jpg",
+        Some("image/png") => "png",
+        Some("image/gif") => "gif",
+        Some("image/webp") => "webp",
+        _ => return Err("Unsupported or invalid image file."),
+    };
+    let filename = compact_upload_filename(short_prefix, ext);
+    let dir = public_upload_dir(rel_norm);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|_| "Could not prepare upload directory.")?;
+    tokio::fs::write(dir.join(&filename), &bytes)
+        .await
+        .map_err(|_| "Could not save uploaded image.")?;
+    Ok(filename)
+}
+
+/// Validate `.pdf` extension + PDF magic bytes, enforce `max_bytes`, and store a
+/// compact (`<= 40` char) filename in `public_upload_dir(rel_dir)`.
+/// Returns `(stored_filename, safe_original_name <= 95 chars)`.
+pub async fn save_validated_pdf_upload(
+    file: &UploadedFile,
+    rel_dir: &str,
+    short_prefix: &str,
+    max_bytes: usize,
+) -> Result<(String, String), &'static str> {
+    let rel_norm = rel_dir.trim().trim_start_matches('/');
+    if !is_safe_rel_path(rel_norm) {
+        return Err("Invalid upload directory.");
+    }
+    let has_pdf_ext = file
+        .client_extension()
+        .map(|ext| ext.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false);
+    if !has_pdf_ext {
+        return Err("Uploaded file must have a .pdf extension.");
+    }
+    if max_bytes == 0 || file.size() == 0 || file.size() > max_bytes as u64 {
+        return Err("PDF size is empty or exceeds the allowed limit.");
+    }
+    let bytes = file
+        .bytes()
+        .await
+        .map_err(|_| "Could not read uploaded PDF.")?;
+    if bytes.is_empty() || bytes.len() > max_bytes {
+        return Err("PDF size is empty or exceeds the allowed limit.");
+    }
+    if inspect_pdf_magic_bytes(&bytes) != Some("pdf") {
+        return Err("Invalid or unsafe PDF file.");
+    }
+    let raw_name = file.client_name();
+    let base_name = raw_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("resume.pdf");
+    let mut safe_original: String = base_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(95)
+        .collect();
+    if safe_original.is_empty() {
+        safe_original = "resume.pdf".to_string();
+    }
+    let filename = compact_upload_filename(short_prefix, "pdf");
+    let dir = public_upload_dir(rel_norm);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|_| "Could not prepare upload directory.")?;
+    tokio::fs::write(dir.join(&filename), &bytes)
+        .await
+        .map_err(|_| "Could not save uploaded PDF.")?;
+    Ok((filename, safe_original))
+}
+
+/// Safely unlink a locally stored upload inside `public_upload_dir(rel_dir)`.
+/// No-op on empty values, remote URLs, traversal attempts, or missing files.
+pub async fn delete_stored_upload_if_local(rel_dir: &str, stored_value: &str) {
+    let rel_norm = rel_dir.trim().trim_start_matches('/').trim_end_matches('/');
+    if !is_safe_rel_path(rel_norm) {
+        return;
+    }
+    let val = stored_value.trim();
+    if val.is_empty() {
+        return;
+    }
+    let lower = val.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("data:") {
+        return;
+    }
+    let trimmed = val.trim_start_matches('/');
+    let rel_file = trimmed
+        .strip_prefix(&format!("{}/", rel_norm))
+        .unwrap_or(trimmed);
+    if !is_safe_rel_path(rel_file) {
+        return;
+    }
+    let path = public_upload_dir(rel_norm).join(rel_file);
+    let _ = tokio::fs::remove_file(path).await;
+}
+
+/// Sanitize a URL/filename for CSS `url('...')` properties, blocking CSS/HTML
+/// breakout characters and `javascript:` / `data:` schemes.
+pub fn safe_css_asset_url(raw: &str, default_prefix: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().any(|c| {
+        c.is_ascii_control()
+            || matches!(
+                c,
+                '\'' | '"' | '(' | ')' | '\\' | ';' | '<' | '>' | '{' | '}'
+            )
+    }) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("javascript:")
+        || lower.contains("data:")
+        || lower.contains("vbscript:")
+        || lower.contains("expression(")
+    {
+        return None;
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let checked = safe_http_url(trimmed, false);
+        return if checked == "#" { None } else { Some(checked) };
+    }
+    if trimmed.starts_with("//") || trimmed.contains("..") {
+        return None;
+    }
+    if trimmed.starts_with('/') {
+        return Some(trimmed.to_string());
+    }
+    if trimmed.starts_with("assets/") {
+        return Some(format!("/{}", trimmed));
+    }
+    let pfx = default_prefix.trim().trim_end_matches('/');
+    if pfx.is_empty() {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!("{}/{}", pfx, trimmed.trim_start_matches('/')))
+    }
+}
+
+/// Render a real ISO 18004 QR Code as an inline `<svg>` with quiet zone and
+/// sanitized dark foreground color.
+pub fn render_qr_svg(data: &str, dark_hex: &str, size_px: u32) -> String {
+    let fg = normalize_hex_color(dark_hex, "#111827");
+    let px = size_px.clamp(64, 1024);
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        return format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 29 29\" width=\"{px}\" height=\"{px}\" role=\"img\" aria-label=\"QR Code\"><rect width=\"29\" height=\"29\" fill=\"#ffffff\"/></svg>"
+        );
+    };
+    let w = code.width();
+    let quiet = 4usize;
+    let total = w + quiet * 2;
+    let mut path = String::with_capacity(w * w * 4);
+    for y in 0..w {
+        let mut x = 0usize;
+        while x < w {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let start = x;
+                while x < w && code[(x, y)] == qrcode::Color::Dark {
+                    x += 1;
+                }
+                let run = x - start;
+                path.push_str(&format!("M{},{}h{}v1h-{}z", start + quiet, y + quiet, run, run));
+            } else {
+                x += 1;
+            }
+        }
+    }
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {total} {total}\" width=\"{px}\" height=\"{px}\" role=\"img\" aria-label=\"QR Code\" shape-rendering=\"crispEdges\"><rect width=\"{total}\" height=\"{total}\" fill=\"#ffffff\"/><path d=\"{path}\" fill=\"{fg}\"/></svg>"
+    )
 }
 
 /// Validate and normalize a 3- or 6-digit hex color string. Preserves leading `#`
@@ -565,5 +856,77 @@ mod tests {
         assert!(constant_time_eq(b"secret123", b"secret123"));
         assert!(!constant_time_eq(b"secret123", b"secret124"));
         assert!(!constant_time_eq(b"secret", b"secret123"));
+    }
+
+    #[test]
+    fn inspect_pdf_magic_bytes_validates_pdf_and_rejects_spoofs() {
+        let valid = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+        assert_eq!(inspect_pdf_magic_bytes(valid), Some("pdf"));
+
+        // Missing %%EOF in tail
+        assert_eq!(inspect_pdf_magic_bytes(b"%PDF-1.4\n1 0 obj\nendobj\n"), None);
+
+        // HTML / PHP / SVG / JS spoofs
+        assert_eq!(inspect_pdf_magic_bytes(b"<!doctype html><script>alert(1)</script>"), None);
+        assert_eq!(inspect_pdf_magic_bytes(b"%PDF-1.4\n<script>alert(1)</script>\n%%EOF"), None);
+        assert_eq!(inspect_pdf_magic_bytes(b"%PDF-1.4\n<?php system($_GET['x']); ?>\n%%EOF"), None);
+        assert_eq!(inspect_pdf_magic_bytes(b"%PDF-1.4\n/OpenAction << /S /JavaScript /JS (app.alert(1)) >>\n%%EOF"), None);
+
+        // Empty or oversized (> 10 MiB)
+        assert_eq!(inspect_pdf_magic_bytes(b""), None);
+        let mut oversized = vec![b' '; 10 * 1024 * 1024 + 20];
+        oversized[..5].copy_from_slice(b"%PDF-");
+        let len = oversized.len();
+        oversized[len - 5..].copy_from_slice(b"%%EOF");
+        assert_eq!(inspect_pdf_magic_bytes(&oversized), None);
+    }
+
+    #[test]
+    fn safe_css_asset_url_blocks_breakout_and_normalizes_paths() {
+        assert_eq!(
+            safe_css_asset_url("cover_1.jpg", "/assets/front/img/user/vcard"),
+            Some("/assets/front/img/user/vcard/cover_1.jpg".to_string())
+        );
+        assert_eq!(
+            safe_css_asset_url("https://cdn.example.com/bg.png", "/assets/front/img/user/vcard"),
+            Some("https://cdn.example.com/bg.png".to_string())
+        );
+        assert_eq!(
+            safe_css_asset_url("x.jpg');background:url(evil)", "/assets/front/img/user/vcard"),
+            None
+        );
+        assert_eq!(
+            safe_css_asset_url("javascript:alert(1)", "/assets/front/img/user/vcard"),
+            None
+        );
+        assert_eq!(
+            safe_css_asset_url("data:image/svg+xml,<svg/>", "/assets/front/img/user/vcard"),
+            None
+        );
+        assert_eq!(
+            safe_css_asset_url("../secret.png", "/assets/front/img/user/vcard"),
+            None
+        );
+    }
+
+    #[test]
+    fn render_qr_svg_generates_scannable_svg_and_sanitizes_color() {
+        let svg = render_qr_svg("https://proresume.ir/dr-karimi", "#0F766E", 240);
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.contains("width=\"240\" height=\"240\""));
+        assert!(svg.contains("fill=\"#0f766e\""));
+        assert!(svg.contains("<path d=\"M"));
+
+        let fallback = render_qr_svg("https://proresume.ir", "red; onclick=alert(1)", 10);
+        assert!(fallback.contains("fill=\"#111827\""));
+        assert!(fallback.contains("width=\"64\" height=\"64\""));
+    }
+
+    #[test]
+    fn compact_upload_filename_stays_within_varchar50_limit() {
+        let name = compact_upload_filename("profile_very_long_prefix", "webp");
+        assert!(name.len() <= 40, "filename too long: {}", name);
+        assert!(name.ends_with(".webp"));
+        assert!(name.starts_with("profil_"));
     }
 }

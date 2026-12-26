@@ -3,19 +3,21 @@
 //! `/{username}/contact`, plus unauthenticated `/preview/*` sample renderers).
 
 use laravel::axum::http::header;
+use laravel::config::Section;
 use laravel::db;
 use laravel::http::{IntoResponse, Redirect, Request, Response};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::support::helpers;
+use crate::config::site::Site;
 use crate::support::jalali::{contains_persian, normalize_digits};
 use crate::support::ssr::{esc, html_response};
 use crate::support::themes::{
     cv_template_css, find_cv_template, find_theme, find_vcard_template, profile_theme_css,
     vcard_template_css,
 };
+use crate::support::{helpers, permissions};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct TenantUserRow {
@@ -37,6 +39,8 @@ struct TenantBsRow {
     theme: Option<String>,
     base_color: Option<String>,
     website_title: Option<String>,
+    cv: Option<String>,
+    cv_original: Option<String>,
     watermark_status: i64,
     watermark_text: Option<String>,
     watermark_url: Option<String>,
@@ -188,70 +192,31 @@ struct CvInfoItem {
 }
 
 pub fn is_reserved_slug(slug: &str) -> bool {
-    matches!(
-        slug,
-        "admin"
-            | "user"
-            | "api"
-            | "assets"
-            | "react"
-            | "login"
-            | "logout"
-            | "forgot"
-            | "password"
-            | "pricing"
-            | "blogs"
-            | "blog"
-            | "contact"
-            | "faqs"
-            | "templates"
-            | "website-templates"
-            | "cv-templates"
-            | "vcards"
-            | "users"
-            | "p"
-            | "registration"
-            | "register"
-            | "success"
-            | "membership"
-            | "enamad"
-            | "push"
-            | "subscribe"
-            | "coupon"
-            | "payment"
-            | "changelanguage"
-            | "subcheck"
-            | "check-payment"
-            | "check"
-            | "zarinpal"
-            | "zibal"
-            | "idpay"
-            | "nextpay"
-            | "payir"
-            | "mellat"
-            | "sw.js"
-            | "balepay"
-            | "card-to-card"
-            | "nowpayments"
-            | "preview"
-    )
+    helpers::is_reserved_slug(slug)
 }
 
 async fn load_tenant(username: &str) -> laravel::Result<Option<TenantUserRow>> {
     if is_reserved_slug(username) {
         return Ok(None);
     }
-    db::query!(
+    let user = db::query!(
         "SELECT id, first_name, last_name, username, email, phone, city, country, photo, status, online_status \
          FROM users WHERE username = {username} AND status = 1 AND online_status = 1 LIMIT 1"
     )
     .select_one_as::<TenantUserRow>()
-    .await
+    .await?;
+    let Some(u) = user else {
+        return Ok(None);
+    };
+    if permissions::active_membership_id(u.id).await.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(u))
 }
 
 async fn load_tenant_bs(uid: i64) -> Option<TenantBsRow> {
     db::query!(
-        "SELECT theme, base_color, website_title, \
+        "SELECT theme, base_color, website_title, CAST(cv AS CHAR) AS cv, cv_original, \
                 COALESCE(watermark_status, 0) AS watermark_status, watermark_text, watermark_url, \
                 COALESCE(enamad_status, 0) AS enamad_status, enamad_site_id, enamad_code, \
                 COALESCE(appointment_enabled, 1) AS appointment_enabled, clinic_address, \
@@ -285,7 +250,7 @@ async fn user_default_rtl(uid: i64) -> bool {
     user_default_lang(uid).await.map(|(_, r)| r).unwrap_or(false)
 }
 
-fn public_asset_exists(rel: &str) -> bool {
+pub(crate) fn public_asset_exists(rel: &str) -> bool {
     let trimmed = rel
         .trim()
         .split('?')
@@ -313,15 +278,12 @@ async fn tenant_has_slots(uid: i64) -> bool {
 }
 
 fn color_css(raw: Option<&str>, fallback: &str) -> String {
-    let c = raw
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(fallback);
-    if c.starts_with('#') {
-        esc(c)
+    let def = if fallback.trim().starts_with('#') {
+        fallback.trim().to_string()
     } else {
-        format!("#{}", esc(c))
-    }
+        format!("#{}", fallback.trim())
+    };
+    helpers::normalize_hex_color(raw.unwrap_or(""), &def)
 }
 
 fn initials_of(name: &str) -> String {
@@ -379,6 +341,61 @@ pub fn strip_html_tags(raw: &str) -> String {
         .replace("&#39;", "'")
         .replace("&zwnj;", "\u{200c}");
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Convert WYSIWYG HTML into XSS-safe escaped `<p>` paragraphs preserving line breaks.
+pub fn format_rich_text_paragraphs(raw: &str) -> String {
+    let mut normalized = String::with_capacity(raw.len());
+    let mut i = 0;
+    let bytes = raw.as_bytes();
+    while i < raw.len() {
+        let rest = &raw[i..];
+        let lower_prefix = rest.chars().take(8).collect::<String>().to_ascii_lowercase();
+        if lower_prefix.starts_with("<br")
+            || lower_prefix.starts_with("</p>")
+            || lower_prefix.starts_with("</div>")
+            || lower_prefix.starts_with("</li>")
+            || lower_prefix.starts_with("</h1>")
+            || lower_prefix.starts_with("</h2>")
+            || lower_prefix.starts_with("</h3>")
+            || lower_prefix.starts_with("</h4>")
+        {
+            normalized.push('\n');
+        }
+        let ch = rest.chars().next().unwrap();
+        normalized.push(ch);
+        i += ch.len_utf8();
+        let _ = bytes;
+    }
+    let mut stripped = String::with_capacity(normalized.len());
+    let mut in_tag = false;
+    for ch in normalized.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                stripped.push(' ');
+            }
+            _ if !in_tag => stripped.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = stripped
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&zwnj;", "\u{200c}");
+    let mut html = String::new();
+    for line in decoded.lines() {
+        let clean = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !clean.is_empty() {
+            html.push_str(&format!("<p>{}</p>", esc(&clean)));
+        }
+    }
+    html
 }
 
 /// Escape `</` so JSON-LD strings cannot break out of `<script>` tags.
@@ -534,7 +551,13 @@ pub fn build_vcf_payload(
         lines.push(format!("ORG:{}", vcf_escape(company)));
     }
     if !phone.is_empty() {
-        lines.push(format!("TEL;TYPE=CELL,VOICE:{}", normalize_digits(phone)));
+        let clean_phone: String = normalize_digits(phone)
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
+        if !clean_phone.is_empty() {
+            lines.push(format!("TEL;TYPE=CELL,VOICE:{}", clean_phone));
+        }
     }
     if !email.is_empty() {
         lines.push(format!("EMAIL;TYPE=INTERNET:{}", vcf_escape(email)));
@@ -542,8 +565,11 @@ pub fn build_vcf_payload(
     if !address.is_empty() {
         lines.push(format!("ADR;TYPE=WORK:;;{};;;;", vcf_escape(address)));
     }
-    if !website_url.is_empty() {
-        lines.push(format!("URL:{}", website_url.trim()));
+    if !website_url.trim().is_empty() {
+        let safe_web = helpers::safe_http_url(website_url, false);
+        if safe_web != "#" {
+            lines.push(format!("URL:{}", safe_web));
+        }
     }
     if !note.is_empty() {
         lines.push(format!("NOTE:{}", vcf_escape(note)));
@@ -560,10 +586,19 @@ struct ProfileRenderData<'a> {
     site_title: &'a str,
     loc: &'a str,
     photo_url: Option<&'a str>,
+    og_image: Option<&'a str>,
+    cv_download_url: Option<&'a str>,
+    cv_label: Option<&'a str>,
     theme_id: &'a str,
     accent: &'a str,
     rtl: bool,
     show_appointment: bool,
+    has_services: bool,
+    has_portfolios: bool,
+    has_blogs: bool,
+    has_experience: bool,
+    has_testimonial: bool,
+    has_gallery: bool,
     clinic_address: Option<&'a str>,
     appointment_notes: Option<&'a str>,
     skills: &'a [(String, i64)],
@@ -608,17 +643,18 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
     let mut pf_html = String::new();
     for (title, img_opt) in d.portfolios {
         let img_tag = match img_opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(src) if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") => {
-                format!("<img src=\"{}\" alt=\"{}\">", esc(src), esc(title))
+            Some(src) if src.starts_with("http://") || src.starts_with("https://") => {
+                let safe = helpers::safe_http_url(src, false);
+                if safe == "#" { String::new() } else { format!("<img src=\"{}\" alt=\"{}\">", esc(&safe), esc(title)) }
             }
             Some(src) if src.starts_with('/') => {
-                if public_asset_exists(src) {
+                if !src.starts_with("//") && !src.contains("..") && public_asset_exists(src) {
                     format!("<img src=\"{}\" alt=\"{}\">", esc(src), esc(title))
                 } else {
                     String::new()
                 }
             }
-            Some(img) => {
+            Some(img) if !img.contains("..") && !img.contains('\\') => {
                 let rel = format!("assets/front/img/user/portfolios/{}", img);
                 if public_asset_exists(&rel) {
                     format!("<img src=\"/{}\" alt=\"{}\">", esc(&rel), esc(title))
@@ -626,7 +662,7 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
                     String::new()
                 }
             }
-            None => String::new(),
+            _ => String::new(),
         };
         pf_html.push_str(&format!(
             "<div class=\"card pf\">{}<h3>{}</h3></div>",
@@ -658,9 +694,13 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
 
     let mut social_html = String::new();
     for (icon, url) in d.socials {
+        let safe_url = helpers::safe_http_url(url, true);
+        if safe_url == "#" {
+            continue;
+        }
         social_html.push_str(&format!(
             "<a class=\"soc\" href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
-            esc(url),
+            esc(&safe_url),
             esc(social_label(icon)),
         ));
     }
@@ -672,17 +712,22 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
     );
     let photo_onerror = "var d=document.createElement('div');d.className='avatar-fallback';d.setAttribute('aria-hidden','true');d.textContent=this.getAttribute('data-initials')||'P';this.replaceWith(d)";
     let photo_html = match d.photo_url.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(ph) if ph.starts_with("http://") || ph.starts_with("https://") || ph.starts_with("data:") => {
-            format!(
-                "<img class=\"avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
-                esc(ph),
-                esc(d.full_name),
-                esc(&photo_initials),
-                photo_onerror
-            )
+        Some(ph) if ph.starts_with("http://") || ph.starts_with("https://") => {
+            let safe = helpers::safe_http_url(ph, false);
+            if safe == "#" {
+                photo_fallback
+            } else {
+                format!(
+                    "<img class=\"avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
+                    esc(&safe),
+                    esc(d.full_name),
+                    esc(&photo_initials),
+                    photo_onerror
+                )
+            }
         }
         Some(ph) if ph.starts_with('/') => {
-            if public_asset_exists(ph) {
+            if !ph.starts_with("//") && !ph.contains("..") && public_asset_exists(ph) {
                 format!(
                     "<img class=\"avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
                     esc(ph),
@@ -694,7 +739,7 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
                 photo_fallback
             }
         }
-        Some(ph) => {
+        Some(ph) if !ph.contains("..") && !ph.contains('\\') => {
             let rel = format!("assets/front/img/user/{}", ph);
             if public_asset_exists(&rel) {
                 format!(
@@ -708,14 +753,14 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
                 photo_fallback
             }
         }
-        None => photo_fallback,
+        _ => photo_fallback,
     };
 
-    let (lbl_services, lbl_portfolio, lbl_blogs, lbl_contact, lbl_appt, lbl_skills, lbl_exp, lbl_testi, lbl_faq) =
+    let (lbl_about, lbl_services, lbl_portfolio, lbl_gallery, lbl_blogs, lbl_contact, lbl_appt, lbl_skills, lbl_exp, lbl_testi, lbl_faq) =
         if rtl {
-            ("خدمات", "نمونه‌کارها", "وبلاگ", "تماس با من", "رزرو نوبت آنلاین", "مهارت‌ها", "سوابق و تجربیات", "نظرات مراجعین و مشتریان", "سوالات متداول")
+            ("درباره من", "خدمات", "نمونه‌کارها", "گالری", "وبلاگ", "تماس با من", "رزرو نوبت آنلاین", "مهارت‌ها", "سوابق و تجربیات", "نظرات مراجعین و مشتریان", "سوالات متداول")
         } else {
-            ("Services", "Portfolio", "Blogs", "Contact", "Book Appointment", "Skills", "Experience", "Testimonials", "FAQ")
+            ("About", "Services", "Portfolio", "Gallery", "Blogs", "Contact", "Book Appointment", "Skills", "Experience", "Testimonials", "FAQ")
         };
 
     let industry_pills = match theme_meta.id {
@@ -752,14 +797,26 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
         _ => "",
     };
 
-    let appt_cta = if d.show_appointment {
-        format!(
-            "<div style=\"margin-top:14px\"><a class=\"cta-primary\" href=\"/{u}/appointment\">{lbl}</a></div>",
+    let mut cta_parts = Vec::new();
+    if d.show_appointment {
+        cta_parts.push(format!(
+            "<a class=\"cta-primary\" href=\"/{u}/appointment\">{lbl}</a>",
             u = esc(d.username),
             lbl = esc(lbl_appt),
-        )
-    } else {
+        ));
+    }
+    if let Some(cv_url) = d.cv_download_url {
+        let lbl = d.cv_label.unwrap_or(if rtl { "دانلود رزومه (PDF)" } else { "Download CV (PDF)" });
+        cta_parts.push(format!(
+            "<a class=\"cta-primary\" style=\"background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35)\" href=\"{}\" download>{}</a>",
+            esc(cv_url),
+            esc(lbl),
+        ));
+    }
+    let appt_cta = if cta_parts.is_empty() {
         String::new()
+    } else {
+        format!("<div style=\"margin-top:14px;display:flex;flex-wrap:wrap;gap:10px\">{}</div>", cta_parts.join(""))
     };
 
     let clinic_bar = match (d.clinic_address.filter(|s| !s.trim().is_empty()), d.appointment_notes.filter(|s| !s.trim().is_empty())) {
@@ -781,11 +838,31 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
         (None, None) => String::new(),
     };
 
-    let appt_nav = if d.show_appointment {
-        format!("<a href=\"/{}/appointment\">{}</a>", esc(d.username), esc(lbl_appt))
-    } else {
-        String::new()
-    };
+    let uname_esc = esc(d.username);
+    let mut nav_links = vec![format!("<a href=\"/{uname_esc}/about\">{}</a>", esc(lbl_about))];
+    if d.has_services {
+        nav_links.push(format!("<a href=\"/{uname_esc}/services\">{}</a>", esc(lbl_services)));
+    }
+    if d.has_experience {
+        nav_links.push(format!("<a href=\"/{uname_esc}/experience\">{}</a>", esc(lbl_exp)));
+    }
+    if d.has_portfolios {
+        nav_links.push(format!("<a href=\"/{uname_esc}/portfolios\">{}</a>", esc(lbl_portfolio)));
+    }
+    if d.has_gallery {
+        nav_links.push(format!("<a href=\"/{uname_esc}/gallery\">{}</a>", esc(lbl_gallery)));
+    }
+    if d.has_testimonial {
+        nav_links.push(format!("<a href=\"/{uname_esc}/testimonial\">{}</a>", esc(lbl_testi)));
+    }
+    if d.has_blogs {
+        nav_links.push(format!("<a href=\"/{uname_esc}/blogs\">{}</a>", esc(lbl_blogs)));
+    }
+    nav_links.push(format!("<a href=\"/{uname_esc}/contact\">{}</a>", esc(lbl_contact)));
+    if d.show_appointment {
+        nav_links.push(format!("<a href=\"/{uname_esc}/appointment\">{}</a>", esc(lbl_appt)));
+    }
+    let nav_links_html = nav_links.join("\n      ");
 
     let faq_html = if d.faqs.is_empty() {
         String::new()
@@ -809,11 +886,7 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
     <div>{social_html}</div>
     {appt_cta}
     <nav class="nav-sub">
-      <a href="/{uname}/services">{lbl_services}</a>
-      <a href="/{uname}/portfolios">{lbl_portfolio}</a>
-      <a href="/{uname}/blogs">{lbl_blogs}</a>
-      <a href="/{uname}/contact">{lbl_contact}</a>
-      {appt_nav}
+      {nav_links_html}
     </nav>
   </div>
 </header>
@@ -836,12 +909,8 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
         industry_pills = industry_pills,
         social_html = social_html,
         appt_cta = appt_cta,
-        uname = esc(d.username),
-        lbl_services = esc(lbl_services),
-        lbl_portfolio = esc(lbl_portfolio),
-        lbl_blogs = esc(lbl_blogs),
-        lbl_contact = esc(lbl_contact),
-        appt_nav = appt_nav,
+        uname = uname_esc,
+        nav_links_html = nav_links_html,
         clinic_bar = clinic_bar,
         skills_sec = if skill_html.is_empty() { String::new() } else { format!("<h2>{}</h2><div class=\"card\">{}</div>", esc(lbl_skills), skill_html) },
         services_sec = if srv_html.is_empty() { String::new() } else { format!("<h2>{}</h2><div class=\"grid\">{}</div>", esc(lbl_services), srv_html) },
@@ -885,6 +954,14 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
     } else {
         format!("<meta name=\"keywords\" content=\"{}\">\n", esc(d.meta_kw))
     };
+    let og_image_tag = match d.og_image.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(img) => format!(
+            "<meta property=\"og:image\" content=\"{}\">\n<meta name=\"twitter:image\" content=\"{}\">\n",
+            esc(img),
+            esc(img)
+        ),
+        None => String::new(),
+    };
 
     format!(
         r#"<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -894,7 +971,7 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
 <meta property="og:title" content="{title}">
 <meta property="og:description" content="{meta_desc}">
 <meta property="og:url" content="{canonical}">
-<meta name="twitter:card" content="summary">
+{og_image_tag}<meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="{title}">
 <meta name="twitter:description" content="{meta_desc}">
 <link rel="canonical" href="{canonical}">
@@ -908,6 +985,7 @@ fn render_profile_html(d: &ProfileRenderData<'_>) -> String {
         meta_desc = esc(d.meta_desc),
         kw_tag = kw_tag,
         canonical = esc(d.canonical),
+        og_image_tag = og_image_tag,
         person_ld = person_ld,
         theme_css = theme_css,
         inner = inner,
@@ -926,36 +1004,66 @@ pub async fn profile(
         return Err(laravel::abort(404));
     }
     let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    let has_skill = permissions::has_feature(&feats, "Skill");
+    let has_services = permissions::has_feature(&feats, "Service");
+    let has_portfolios = permissions::has_feature(&feats, "Portfolio");
+    let has_experience = permissions::has_feature(&feats, "Experience");
+    let has_testimonial = permissions::has_feature(&feats, "Testimonial");
+    let has_blogs = permissions::has_feature(&feats, "Blog");
+    let has_gallery = permissions::has_feature(&feats, "Gallery");
+    let has_appointment = permissions::has_feature(&feats, "Appointment");
+
     let bs = load_tenant_bs(uid).await;
     let default_lang = user_default_lang(uid).await;
     let (skills, services, portfolios, exps, testimonials, seo) = if let Some((lid, _)) = default_lang {
-        let skills = db::query!(
-            "SELECT title, percentage FROM user_skills WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC LIMIT 20"
-        )
-        .select_as::<SkillRow>()
-        .await?;
-        let services = db::query!(
-            "SELECT name, CAST(content AS CHAR) AS content FROM user_services WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC LIMIT 12"
-        )
-        .select_as::<ServiceRow>()
-        .await?;
-        let portfolios = db::query!(
-            "SELECT title, image FROM user_portfolios WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC LIMIT 12"
-        )
-        .select_as::<PortfolioRow>()
-        .await?;
-        let exps = db::query!(
-            "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
-             FROM job_experiences WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC LIMIT 10"
-        )
-        .select_as::<ExpRow>()
-        .await?;
-        let testimonials = db::query!(
-            "SELECT name, occupation, CAST(content AS CHAR) AS content FROM user_testimonials WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC LIMIT 8"
-        )
-        .select_as::<TestimonialRow>()
-        .await
-        .unwrap_or_default();
+        let skills = if has_skill {
+            db::query!(
+                "SELECT title, percentage FROM user_skills WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC LIMIT 20"
+            )
+            .select_as::<SkillRow>()
+            .await?
+        } else {
+            Vec::new()
+        };
+        let services = if has_services {
+            db::query!(
+                "SELECT name, CAST(content AS CHAR) AS content FROM user_services WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC LIMIT 12"
+            )
+            .select_as::<ServiceRow>()
+            .await?
+        } else {
+            Vec::new()
+        };
+        let portfolios = if has_portfolios {
+            db::query!(
+                "SELECT title, image FROM user_portfolios WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC LIMIT 12"
+            )
+            .select_as::<PortfolioRow>()
+            .await?
+        } else {
+            Vec::new()
+        };
+        let exps = if has_experience {
+            db::query!(
+                "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
+                 FROM job_experiences WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC LIMIT 10"
+            )
+            .select_as::<ExpRow>()
+            .await?
+        } else {
+            Vec::new()
+        };
+        let testimonials = if has_testimonial {
+            db::query!(
+                "SELECT name, occupation, CAST(content AS CHAR) AS content FROM user_testimonials WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC LIMIT 8"
+            )
+            .select_as::<TestimonialRow>()
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let seo = db::query!(
             "SELECT CAST(home_meta_keywords AS CHAR) AS home_meta_keywords, \
                     CAST(home_meta_description AS CHAR) AS home_meta_description, \
@@ -969,27 +1077,47 @@ pub async fn profile(
         .flatten();
         (skills, services, portfolios, exps, testimonials, seo)
     } else {
-        let skills = db::query!("SELECT title, percentage FROM user_skills WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 20")
-            .select_as::<SkillRow>()
-            .await?;
-        let services = db::query!("SELECT name, CAST(content AS CHAR) AS content FROM user_services WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 12")
-            .select_as::<ServiceRow>()
-            .await?;
-        let portfolios = db::query!("SELECT title, image FROM user_portfolios WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 12")
-            .select_as::<PortfolioRow>()
-            .await?;
-        let exps = db::query!(
-            "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
-             FROM job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 10"
-        )
-        .select_as::<ExpRow>()
-        .await?;
-        let testimonials = db::query!(
-            "SELECT name, occupation, CAST(content AS CHAR) AS content FROM user_testimonials WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 8"
-        )
-        .select_as::<TestimonialRow>()
-        .await
-        .unwrap_or_default();
+        let skills = if has_skill {
+            db::query!("SELECT title, percentage FROM user_skills WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 20")
+                .select_as::<SkillRow>()
+                .await?
+        } else {
+            Vec::new()
+        };
+        let services = if has_services {
+            db::query!("SELECT name, CAST(content AS CHAR) AS content FROM user_services WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 12")
+                .select_as::<ServiceRow>()
+                .await?
+        } else {
+            Vec::new()
+        };
+        let portfolios = if has_portfolios {
+            db::query!("SELECT title, image FROM user_portfolios WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 12")
+                .select_as::<PortfolioRow>()
+                .await?
+        } else {
+            Vec::new()
+        };
+        let exps = if has_experience {
+            db::query!(
+                "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
+                 FROM job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 10"
+            )
+            .select_as::<ExpRow>()
+            .await?
+        } else {
+            Vec::new()
+        };
+        let testimonials = if has_testimonial {
+            db::query!(
+                "SELECT name, occupation, CAST(content AS CHAR) AS content FROM user_testimonials WHERE user_id = {uid} ORDER BY serial_number ASC LIMIT 8"
+            )
+            .select_as::<TestimonialRow>()
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let seo = db::query!(
             "SELECT CAST(home_meta_keywords AS CHAR) AS home_meta_keywords, \
                     CAST(home_meta_description AS CHAR) AS home_meta_description, \
@@ -1004,7 +1132,7 @@ pub async fn profile(
         (skills, services, portfolios, exps, testimonials, seo)
     };
 
-    let socials = db::query!("SELECT icon, url FROM user_socials WHERE user_id = {uid} ORDER BY id ASC")
+    let socials = db::query!("SELECT icon, url FROM user_socials WHERE user_id = {uid} ORDER BY serial_number ASC, id ASC")
         .select_as::<SocialRow>()
         .await?;
 
@@ -1034,16 +1162,22 @@ pub async fn profile(
     let rtl = lang_rtl || has_persian;
 
     let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
-    let show_appointment = appt_enabled && (tenant_has_slots(uid).await || matches!(theme_meta.id, "dr-clinic" | "beauty-studio" | "coach-mentor" | "pro-services"));
+    let show_appointment = has_appointment
+        && appt_enabled
+        && (tenant_has_slots(uid).await
+            || matches!(theme_meta.id, "dr-clinic" | "beauty-studio" | "coach-mentor" | "pro-services"));
 
     let mut badges_html = String::new();
     if let Some(b) = &bs {
         if b.watermark_status == 1 {
             let wm_txt = b.watermark_text.as_deref().filter(|s| !s.is_empty()).unwrap_or("Powered by ProResume");
-            let wm_url = b.watermark_url.as_deref().filter(|s| !s.is_empty()).unwrap_or("/");
+            let wm_url = helpers::safe_http_url(
+                b.watermark_url.as_deref().filter(|s| !s.is_empty()).unwrap_or("/"),
+                false,
+            );
             badges_html.push_str(&format!(
                 "<a class=\"wm-badge\" href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
-                esc(wm_url),
+                esc(&wm_url),
                 esc(wm_txt),
             ));
         }
@@ -1058,6 +1192,23 @@ pub async fn profile(
             }
         }
     }
+
+    let cv_download_url = bs
+        .as_ref()
+        .and_then(|b| b.cv.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('\\') && !s.contains('/') && !s.chars().any(|c| c.is_ascii_control()))
+        .and_then(|f| {
+            let rel = format!("assets/front/img/user/cv/{}", f);
+            if public_asset_exists(&rel) {
+                Some(format!("/{}", rel))
+            } else {
+                None
+            }
+        });
+
+    let base = site.base_url();
+    let og_image = resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user");
 
     let default_desc = format!("{} — Personal website, portfolio, services, CV, and digital vCard.", site_title);
     let meta_desc = seo
@@ -1124,17 +1275,26 @@ pub async fn profile(
         .map(|s| (s.icon.unwrap_or_else(|| "Link".to_string()), s.url.unwrap_or_else(|| "#".to_string())))
         .collect();
 
-    let canonical = format!("{}/{}", site.base_url(), username);
+    let canonical = format!("{}/{}", base, username);
     let html = render_profile_html(&ProfileRenderData {
         username: &username,
         full_name,
         site_title,
         loc: loc.trim(),
         photo_url: u.photo.as_deref(),
+        og_image: og_image.as_deref(),
+        cv_download_url: cv_download_url.as_deref(),
+        cv_label: None,
         theme_id: theme_meta.id,
         accent: &accent,
         rtl,
         show_appointment,
+        has_services,
+        has_portfolios,
+        has_blogs,
+        has_experience,
+        has_testimonial,
+        has_gallery,
         clinic_address: bs.as_ref().and_then(|b| b.clinic_address.as_deref()),
         appointment_notes: bs.as_ref().and_then(|b| b.appointment_notes.as_deref()),
         skills: &skills_v,
@@ -1153,6 +1313,27 @@ pub async fn profile(
     Ok(html_response(html))
 }
 
+pub(crate) fn resolve_absolute_user_image(base: &str, raw: Option<&str>, default_dir: &str) -> Option<String> {
+    let val = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    if val.starts_with("http://") || val.starts_with("https://") {
+        let safe = helpers::safe_http_url(val, false);
+        return if safe == "#" { None } else { Some(safe) };
+    }
+    if val.starts_with('/') {
+        if !val.starts_with("//") && !val.contains("..") && public_asset_exists(val) {
+            return Some(format!("{}{}", base.trim_end_matches('/'), val));
+        }
+        return None;
+    }
+    if !val.contains("..") && !val.contains('\\') {
+        let rel = format!("{}/{}", default_dir.trim_matches('/'), val);
+        if public_asset_exists(&rel) {
+            return Some(format!("{}/{}", base.trim_end_matches('/'), rel));
+        }
+    }
+    None
+}
+
 struct VcardRenderInput<'a> {
     template: i64,
     rtl: bool,
@@ -1169,6 +1350,8 @@ struct VcardRenderInput<'a> {
     profile_image_url: Option<&'a str>,
     cover_image_url: Option<&'a str>,
     vcf_href: &'a str,
+    canonical_url: &'a str,
+    og_image: Option<&'a str>,
     appointment_href: Option<&'a str>,
     info_items: &'a [VcardInfoItem],
     services: &'a [(String, String, Option<String>)],
@@ -1176,76 +1359,62 @@ struct VcardRenderInput<'a> {
     testimonials: &'a [(String, i64, String)],
 }
 
+fn resolve_vcard_asset_rel(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let safe = helpers::safe_http_url(trimmed, false);
+        return if safe == "#" { None } else { Some(safe) };
+    }
+    if trimmed.starts_with('/') {
+        if !trimmed.starts_with("//") && !trimmed.contains("..") && public_asset_exists(trimmed) {
+            return Some(trimmed.to_string());
+        }
+        return None;
+    }
+    if !trimmed.contains("..") && !trimmed.contains('\\') {
+        let primary = format!("assets/front/img/user/vcard/{}", trimmed);
+        if public_asset_exists(&primary) {
+            return Some(format!("/{}", primary));
+        }
+        let legacy = format!("assets/front/img/user/vcards/{}", trimmed);
+        if public_asset_exists(&legacy) {
+            return Some(format!("/{}", legacy));
+        }
+    }
+    None
+}
+
 fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
     let vc_css = vcard_template_css(v.template, v.accent);
     let rtl = v.rtl;
-    let cover_style = match v.cover_image_url.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(src) if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") => {
-            format!(" style=\"background-image:linear-gradient(rgba(15,23,42,.55),rgba(15,23,42,.72)),url('{}')\"", esc(src))
-        }
-        Some(src) if src.starts_with('/') => {
-            if public_asset_exists(src) {
-                format!(" style=\"background-image:linear-gradient(rgba(15,23,42,.55),rgba(15,23,42,.72)),url('{}')\"", esc(src))
-            } else {
-                String::new()
-            }
-        }
-        Some(img) => {
-            let rel = format!("assets/front/img/user/vcards/{}", img);
-            if public_asset_exists(&rel) {
-                format!(
-                    " style=\"background-image:linear-gradient(rgba(15,23,42,.55),rgba(15,23,42,.72)),url('/{}')\"",
-                    esc(&rel)
-                )
-            } else {
-                String::new()
-            }
-        }
-        None => String::new(),
-    };
+    let cover_style = v
+        .cover_image_url
+        .and_then(resolve_vcard_asset_rel)
+        .and_then(|resolved| helpers::safe_css_asset_url(&resolved, "/assets/front/img/user/vcard"))
+        .map(|safe_url| {
+            format!(
+                " style=\"background-image:linear-gradient(rgba(15,23,42,.55),rgba(15,23,42,.72)),url('{}')\"",
+                esc(&safe_url)
+            )
+        })
+        .unwrap_or_default();
     let vc_initials = initials_of(v.name);
     let vc_initials_div = format!(
         "<div class=\"vc-initials\" aria-hidden=\"true\">{}</div>",
         esc(&vc_initials)
     );
     let vc_onerror = "var d=document.createElement('div');d.className='vc-initials';d.setAttribute('aria-hidden','true');d.textContent=this.getAttribute('data-initials')||'P';this.replaceWith(d)";
-    let avatar_html = match v.profile_image_url.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(src) if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") => {
-            format!(
-                "<img class=\"vc-avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
-                esc(src),
-                esc(v.name),
-                esc(&vc_initials),
-                vc_onerror
-            )
-        }
-        Some(src) if src.starts_with('/') => {
-            if public_asset_exists(src) {
-                format!(
-                    "<img class=\"vc-avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
-                    esc(src),
-                    esc(v.name),
-                    esc(&vc_initials),
-                    vc_onerror
-                )
-            } else {
-                vc_initials_div
-            }
-        }
-        Some(img) => {
-            let rel = format!("assets/front/img/user/vcards/{}", img);
-            if public_asset_exists(&rel) {
-                format!(
-                    "<img class=\"vc-avatar\" src=\"/{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
-                    esc(&rel),
-                    esc(v.name),
-                    esc(&vc_initials),
-                    vc_onerror
-                )
-            } else {
-                vc_initials_div
-            }
-        }
+    let avatar_html = match v.profile_image_url.and_then(resolve_vcard_asset_rel) {
+        Some(src) => format!(
+            "<img class=\"vc-avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
+            esc(&src),
+            esc(v.name),
+            esc(&vc_initials),
+            vc_onerror
+        ),
         None => vc_initials_div,
     };
 
@@ -1310,12 +1479,19 @@ fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
     add_row(&mut rows, if rtl { "تلفن" } else { "Phone" }, v.phone, Some(&format!("tel:{}", normalize_digits(v.phone))));
     add_row(&mut rows, if rtl { "ایمیل" } else { "Email" }, v.email, Some(&format!("mailto:{}", v.email)));
     add_row(&mut rows, if rtl { "نشانی" } else { "Address" }, v.address, None);
-    let web_href = if v.website_url.starts_with("http") {
-        v.website_url.to_string()
-    } else if !v.website_url.is_empty() {
-        format!("https://{}", v.website_url)
-    } else {
+    let web_raw = v.website_url.trim();
+    let web_candidate = if web_raw.is_empty() {
         String::new()
+    } else if web_raw.contains("://") {
+        web_raw.to_string()
+    } else {
+        format!("https://{}", web_raw)
+    };
+    let web_href = if web_candidate.is_empty() {
+        String::new()
+    } else {
+        let s = helpers::safe_http_url(&web_candidate, false);
+        if s == "#" { String::new() } else { s }
     };
     add_row(&mut rows, if rtl { "وب‌سایت" } else { "Website" }, v.website_url, if web_href.is_empty() { None } else { Some(&web_href) });
 
@@ -1323,13 +1499,18 @@ fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
     if !v.info_items.is_empty() {
         info_html.push_str("<div class=\"info-links\">");
         for item in v.info_items {
-            let dot_col = if item.color.starts_with('#') { esc(&item.color) } else { format!("#{}", esc(&item.color)) };
+            let dot_col = helpers::normalize_hex_color(&item.color, "#0f766e");
             if item.is_link && !item.value.is_empty() {
-                let href = if item.value.starts_with("http") || item.value.starts_with("mailto:") || item.value.starts_with("tel:") {
-                    item.value.clone()
+                let raw_val = item.value.trim();
+                let candidate = if raw_val.contains("://") || raw_val.starts_with("mailto:") || raw_val.starts_with("tel:") {
+                    raw_val.to_string()
                 } else {
-                    format!("https://{}", item.value)
+                    format!("https://{}", raw_val)
                 };
+                let href = helpers::safe_http_url(&candidate, true);
+                if href == "#" {
+                    continue;
+                }
                 info_html.push_str(&format!(
                     "<a class=\"info-link\" href=\"{}\" target=\"_blank\" rel=\"noopener\"><span><i class=\"info-dot\" style=\"background:{}\"></i>{}</span><span>↗</span></a>",
                     esc(&href), dot_col, esc(&item.label)
@@ -1348,8 +1529,8 @@ fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
     if !v.services.is_empty() {
         srv_html.push_str(&format!("<div class=\"sec-title\">{}</div>", if rtl { "خدمات" } else { "Services" }));
         for (title, details, link) in v.services {
-            let link_html = match link.as_deref().filter(|s| !s.is_empty()) {
-                Some(u) => format!(" <a href=\"{}\" target=\"_blank\" rel=\"noopener\" style=\"color:var(--accent);font-size:12px\">↗</a>", esc(u)),
+            let link_html = match link.as_deref().map(|u| helpers::safe_http_url(u, false)).filter(|u| u != "#") {
+                Some(u) => format!(" <a href=\"{}\" target=\"_blank\" rel=\"noopener\" style=\"color:var(--accent);font-size:12px\">↗</a>", esc(&u)),
                 None => String::new(),
             };
             srv_html.push_str(&format!(
@@ -1365,8 +1546,8 @@ fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
     if !v.projects.is_empty() {
         prj_html.push_str(&format!("<div class=\"sec-title\">{}</div>", if rtl { "پروژه‌ها و نمونه‌کارها" } else { "Projects" }));
         for (title, details, link) in v.projects {
-            let link_html = match link.as_deref().filter(|s| !s.is_empty()) {
-                Some(u) => format!(" <a href=\"{}\" target=\"_blank\" rel=\"noopener\" style=\"color:var(--accent);font-size:12px\">↗</a>", esc(u)),
+            let link_html = match link.as_deref().map(|u| helpers::safe_http_url(u, false)).filter(|u| u != "#") {
+                Some(u) => format!(" <a href=\"{}\" target=\"_blank\" rel=\"noopener\" style=\"color:var(--accent);font-size:12px\">↗</a>", esc(&u)),
                 None => String::new(),
             };
             prj_html.push_str(&format!(
@@ -1415,11 +1596,21 @@ fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
     let qr_title = if rtl { "اشتراک‌گذاری سریع کارت ویزیت" } else { "Share Digital vCard" };
     let qr_close = if rtl { "بستن" } else { "Close" };
     let qr_copy = if rtl { "کپی لینک کارت" } else { "Copy Card Link" };
+    let qr_svg = helpers::render_qr_svg(v.canonical_url, "#111827", 200);
+    let canonical_tag = if v.canonical_url.is_empty() {
+        String::new()
+    } else {
+        format!("<link rel=\"canonical\" href=\"{}\">\n", esc(v.canonical_url))
+    };
+    let og_img_tag = match v.og_image.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(img) => format!("<meta property=\"og:image\" content=\"{}\">\n", esc(img)),
+        None => String::new(),
+    };
 
     format!(
         r##"<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{name}</title>
-{FONT_HEAD}
+{canonical_tag}{og_img_tag}{FONT_HEAD}
 <style>{vc_css}</style></head><body>
 <div class="vcard">
   <div class="cover"{cover_style}>
@@ -1441,7 +1632,7 @@ fn render_vcard_html(v: &VcardRenderInput<'_>) -> String {
 <div class="modal-backdrop" id="qrModal" onclick="if(event.target===this)closeQr()">
   <div class="modal-box">
     <h3 style="margin:0 0 10px">{qr_title}</h3>
-    <svg id="qrSvg" viewBox="0 0 120 120" width="160" height="160" style="border:1px solid #e2e8f0;border-radius:12px;padding:8px;background:#fff"></svg>
+    <div style="display:inline-block;border:1px solid #e2e8f0;border-radius:12px;padding:8px;background:#fff">{qr_svg}</div>
     <p id="qrUrlText" style="font-size:11.5px;color:#64748b;word-break:break-all;margin:10px 0"></p>
     <div style="display:flex;gap:8px;justify-content:center">
       <button type="button" class="act" style="padding:8px 14px;background:var(--accent);color:#fff" onclick="copyCardUrl()">{qr_copy}</button>
@@ -1471,26 +1662,7 @@ function shareCard() {{
   }}
 }}
 function openQr() {{
-  var u = window.location.href;
-  document.getElementById('qrUrlText').textContent = u;
-  var svg = document.getElementById('qrSvg');
-  var h = 0;
-  for (var i = 0; i < u.length; i++) {{ h = ((h << 5) - h + u.charCodeAt(i)) | 0; }}
-  var cells = '<rect width="120" height="120" fill="#fff"/>';
-  var markers = [[4,4],[84,4],[4,84]];
-  markers.forEach(function(m) {{
-    cells += '<rect x="'+m[0]+'" y="'+m[1]+'" width="32" height="32" fill="#0f172a"/><rect x="'+(m[0]+5)+'" y="'+(m[1]+5)+'" width="22" height="22" fill="#fff"/><rect x="'+(m[0]+10)+'" y="'+(m[1]+10)+'" width="12" height="12" fill="#0f172a"/>';
-  }});
-  for (var r = 0; r < 11; r++) {{
-    for (var c = 0; c < 11; c++) {{
-      if ((r < 4 && c < 4) || (r < 4 && c > 6) || (r > 6 && c < 4)) continue;
-      h = (h * 1664525 + 1013904223) | 0;
-      if ((h & 1) === 0) {{
-        cells += '<rect x="'+(6 + c*10)+'" y="'+(6 + r*10)+'" width="8" height="8" rx="1.5" fill="#0f172a"/>';
-      }}
-    }}
-  }}
-  svg.innerHTML = cells;
+  document.getElementById('qrUrlText').textContent = window.location.href;
   document.getElementById('qrModal').classList.add('open');
 }}
 function closeQr() {{ document.getElementById('qrModal').classList.remove('open'); }}
@@ -1499,6 +1671,8 @@ function closeQr() {{ document.getElementById('qrModal').classList.remove('open'
         lang = if rtl { "fa" } else { "en" },
         dir = if rtl { "rtl" } else { "ltr" },
         name = esc(v.name),
+        canonical_tag = canonical_tag,
+        og_img_tag = og_img_tag,
         vc_css = vc_css,
         cover_style = cover_style,
         avatar_html = avatar_html,
@@ -1512,6 +1686,7 @@ function closeQr() {{ document.getElementById('qrModal').classList.remove('open'
         prj_html = prj_html,
         testi_html = testi_html,
         qr_title = esc(qr_title),
+        qr_svg = qr_svg,
         qr_copy = esc(qr_copy),
         qr_close = esc(qr_close),
         lbl_copied = esc(lbl_copied),
@@ -1519,11 +1694,18 @@ function closeQr() {{ document.getElementById('qrModal').classList.remove('open'
 }
 
 /// `GET /{username}/vcard/{id}` — public digital business card (SSR, templates 1..=16).
-pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Result<Response> {
+pub async fn vcard(
+    Params((username, id)): Params<(String, i64)>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
     let Some(u) = load_tenant(&username).await? else {
         return Err(laravel::abort(404));
     };
     let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "vCard") {
+        return Err(laravel::abort(404));
+    }
     let card = db::query!(
         "SELECT id, COALESCE(template, 1) AS template, COALESCE(direction, 1) AS direction, \
                 name, occupation, company, email, phone, address, website_url, \
@@ -1561,7 +1743,7 @@ pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Re
 
     let bs = load_tenant_bs(uid).await;
     let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
-    let show_appt = appt_enabled && tenant_has_slots(uid).await;
+    let show_appt = permissions::has_feature(&feats, "Appointment") && appt_enabled && tenant_has_slots(uid).await;
     let appt_href = if show_appt {
         Some(format!("/{}/appointment", username))
     } else {
@@ -1605,7 +1787,7 @@ pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Re
     let resolved_avatar: Option<String> = match c.profile_image.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(p) => Some(p.to_string()),
         None => u.photo.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|p| {
-            if p.starts_with("http://") || p.starts_with("https://") || p.starts_with('/') || p.starts_with("data:") {
+            if p.starts_with("http://") || p.starts_with("https://") || p.starts_with('/') {
                 p.to_string()
             } else {
                 format!("/assets/front/img/user/{}", p)
@@ -1613,6 +1795,18 @@ pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Re
         }),
     };
     let vcf_href = format!("/{}/vcard/{}/vcf", username, c.id);
+    let base = site.base_url();
+    let canonical = format!("{}/{}/vcard/{}", base, username, c.id);
+    let og_image = resolved_avatar
+        .as_deref()
+        .and_then(resolve_vcard_asset_rel)
+        .map(|rel| {
+            if rel.starts_with("http://") || rel.starts_with("https://") {
+                rel
+            } else {
+                format!("{}{}", base.trim_end_matches('/'), rel)
+            }
+        });
     let html = render_vcard_html(&VcardRenderInput {
         template: c.template,
         rtl,
@@ -1629,6 +1823,8 @@ pub async fn vcard(Params((username, id)): Params<(String, i64)>) -> laravel::Re
         profile_image_url: resolved_avatar.as_deref(),
         cover_image_url: c.cover_image.as_deref(),
         vcf_href: &vcf_href,
+        canonical_url: &canonical,
+        og_image: og_image.as_deref(),
         appointment_href: appt_href.as_deref(),
         info_items: &info_items,
         services: &srv_list,
@@ -1645,6 +1841,10 @@ pub async fn vcard_vcf(Params((username, id)): Params<(String, i64)>) -> laravel
         return Err(laravel::abort(404));
     };
     let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "vCard") {
+        return Err(laravel::abort(404));
+    }
     let card = db::query!(
         "SELECT id, COALESCE(template, 1) AS template, COALESCE(direction, 1) AS direction, \
                 name, occupation, company, email, phone, address, website_url, \
@@ -1699,6 +1899,7 @@ struct CvRenderInput<'a> {
     contact_title: &'a str,
     image_url: Option<&'a str>,
     back_href: Option<&'a str>,
+    canonical_url: &'a str,
     contacts: &'a [CvInfoItem],
     col1_sections: &'a [(String, Vec<CvSectionEntry>)],
     col2_sections: &'a [(String, Vec<CvSectionEntry>)],
@@ -1715,17 +1916,22 @@ fn render_cv_html(c: &CvRenderInput<'_>) -> String {
     );
     let cv_onerror = "var d=document.createElement('div');d.className='cv-initials';d.setAttribute('aria-hidden','true');d.textContent=this.getAttribute('data-initials')||'P';this.replaceWith(d)";
     let avatar_html = match c.image_url.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(src) if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:") => {
-            format!(
-                "<img class=\"cv-avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
-                esc(src),
-                esc(c.name),
-                esc(&cv_initials),
-                cv_onerror
-            )
+        Some(src) if src.starts_with("http://") || src.starts_with("https://") => {
+            let safe = helpers::safe_http_url(src, false);
+            if safe == "#" {
+                cv_initials_div
+            } else {
+                format!(
+                    "<img class=\"cv-avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
+                    esc(&safe),
+                    esc(c.name),
+                    esc(&cv_initials),
+                    cv_onerror
+                )
+            }
         }
         Some(src) if src.starts_with('/') => {
-            if public_asset_exists(src) {
+            if !src.starts_with("//") && !src.contains("..") && public_asset_exists(src) {
                 format!(
                     "<img class=\"cv-avatar\" src=\"{}\" alt=\"{}\" data-initials=\"{}\" onerror=\"{}\">",
                     esc(src),
@@ -1737,7 +1943,7 @@ fn render_cv_html(c: &CvRenderInput<'_>) -> String {
                 cv_initials_div
             }
         }
-        Some(img) => {
+        Some(img) if !img.contains("..") && !img.contains('\\') => {
             let rel = format!("assets/front/img/user/cv/{}", img);
             if public_asset_exists(&rel) {
                 format!(
@@ -1751,18 +1957,14 @@ fn render_cv_html(c: &CvRenderInput<'_>) -> String {
                 cv_initials_div
             }
         }
-        None => cv_initials_div,
+        _ => cv_initials_div,
     };
 
     let mut contacts_html = String::new();
     if !c.contacts.is_empty() {
         contacts_html.push_str(&format!("<h3>{}</h3>", esc(c.contact_title)));
         for item in c.contacts {
-            let dot = if item.color.starts_with('#') {
-                esc(&item.color)
-            } else {
-                format!("#{}", esc(&item.color))
-            };
+            let dot = helpers::normalize_hex_color(&item.color, "#0f766e");
             contacts_html.push_str(&format!(
                 "<div class=\"contact-item\"><span class=\"contact-dot\" style=\"background:{dot}\"></span><span>{}</span></div>",
                 esc(&item.content)
@@ -1822,15 +2024,49 @@ fn render_cv_html(c: &CvRenderInput<'_>) -> String {
         ),
     };
     let print_lbl = if rtl { "چاپ / ذخیره PDF" } else { "Print / Save PDF" };
+    let qr_btn_lbl = if rtl { "کد QR / اشتراک" } else { "Share / QR" };
+    let qr_close_lbl = if rtl { "بستن" } else { "Close" };
+    let qr_svg = if c.canonical_url.is_empty() {
+        String::new()
+    } else {
+        helpers::render_qr_svg(c.canonical_url, "#111827", 170)
+    };
+    let canonical_tag = if c.canonical_url.is_empty() {
+        String::new()
+    } else {
+        format!("<link rel=\"canonical\" href=\"{}\">\n", esc(c.canonical_url))
+    };
+    let qr_toolbar_btn = if qr_svg.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<button type=\"button\" class=\"btn-light\" onclick=\"document.getElementById('cvQrModal').style.display='flex'\">{}</button>",
+            esc(qr_btn_lbl)
+        )
+    };
+    let qr_modal = if qr_svg.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<div id=\"cvQrModal\" onclick=\"if(event.target===this)this.style.display='none'\" style=\"display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);align-items:center;justify-content:center;z-index:50\">\
+               <div style=\"background:#fff;border-radius:16px;padding:20px;text-align:center;max-width:300px\">\
+                 <div style=\"margin-bottom:10px\">{qr_svg}</div>\
+                 <button type=\"button\" onclick=\"document.getElementById('cvQrModal').style.display='none'\" style=\"padding:7px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;cursor:pointer\">{close}</button>\
+               </div>\
+             </div>",
+            qr_svg = qr_svg,
+            close = esc(qr_close_lbl),
+        )
+    };
 
     format!(
         r#"<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title>
-{FONT_HEAD}
+{canonical_tag}{FONT_HEAD}
 <style>{cv_css}</style></head>
 <body>
 <div class="toolbar">
-  {back_link}
+  <div style="display:flex;gap:8px;align-items:center">{back_link}{qr_toolbar_btn}</div>
   <button type="button" onclick="window.print()">{print_lbl}</button>
 </div>
 <article class="sheet">
@@ -1845,12 +2081,15 @@ fn render_cv_html(c: &CvRenderInput<'_>) -> String {
     {main_sections}
   </main>
 </article>
+{qr_modal}
 </body></html>"#,
         lang = if rtl { "fa" } else { "en" },
         dir = if rtl { "rtl" } else { "ltr" },
         title = esc(c.title),
+        canonical_tag = canonical_tag,
         cv_css = cv_css,
         back_link = back_link,
+        qr_toolbar_btn = qr_toolbar_btn,
         print_lbl = esc(print_lbl),
         avatar_html = avatar_html,
         name = esc(c.name),
@@ -1858,15 +2097,23 @@ fn render_cv_html(c: &CvRenderInput<'_>) -> String {
         contacts_html = contacts_html,
         side_sections = side_sections,
         main_sections = main_sections,
+        qr_modal = qr_modal,
     )
 }
 
 /// `GET /{username}/cv/{id}` — public printable CV / resume (SSR, templates 1..=8).
-pub async fn cv(Params((username, id)): Params<(String, i64)>) -> laravel::Result<Response> {
+pub async fn cv(
+    Params((username, id)): Params<(String, i64)>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
     let Some(u) = load_tenant(&username).await? else {
         return Err(laravel::abort(404));
     };
     let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "Online CV & Export") {
+        return Err(laravel::abort(404));
+    }
     let row = db::query!(
         "SELECT id, user_id, cv_name, COALESCE(direction, 1) AS direction, image, name, occupation, \
                 base_color, CAST(cv_information AS CHAR) AS cv_information, contact_title, \
@@ -1936,6 +2183,7 @@ pub async fn cv(Params((username, id)): Params<(String, i64)>) -> laravel::Resul
         .unwrap_or(if rtl { "اطلاعات تماس" } else { "Contact Information" });
 
     let back_href = format!("/{}", username);
+    let canonical = format!("{}/{}/cv/{}", site.base_url(), username, cv.id);
     let html = render_cv_html(&CvRenderInput {
         template: cv.template,
         rtl,
@@ -1946,6 +2194,7 @@ pub async fn cv(Params((username, id)): Params<(String, i64)>) -> laravel::Resul
         contact_title,
         image_url: cv.image.as_deref(),
         back_href: Some(&back_href),
+        canonical_url: &canonical,
         contacts: &contacts,
         col1_sections: &col1,
         col2_sections: &col2,
@@ -1953,19 +2202,570 @@ pub async fn cv(Params((username, id)): Params<(String, i64)>) -> laravel::Resul
     Ok(html_response(html))
 }
 
+pub(crate) fn render_subnav(
+    uname: &str,
+    active: &str,
+    rtl: bool,
+    feats: &[String],
+    show_appt: bool,
+) -> String {
+    let (p_lbl, ab_lbl, s_lbl, ex_lbl, pf_lbl, ga_lbl, te_lbl, b_lbl, c_lbl, apt_lbl) = if rtl {
+        ("پروفایل", "درباره من", "خدمات", "سوابق", "نمونه‌کارها", "گالری", "نظرات", "وبلاگ", "تماس", "رزرو نوبت")
+    } else {
+        ("Profile", "About", "Services", "Experience", "Portfolio", "Gallery", "Testimonials", "Blogs", "Contact", "Book Appointment")
+    };
+    let u = esc(uname);
+    let cls = |key: &str| if active == key { " class=\"active\"" } else { "" };
+    let mut out = format!(
+        "<nav class=\"subnav\"><a href=\"/{u}\">{p_lbl}</a><a href=\"/{u}/about\"{a_ab}>{ab_lbl}</a>",
+        a_ab = cls("about"),
+    );
+    if permissions::has_feature(feats, "Service") {
+        out.push_str(&format!("<a href=\"/{u}/services\"{}>{s_lbl}</a>", cls("services")));
+    }
+    if permissions::has_feature(feats, "Experience") {
+        out.push_str(&format!("<a href=\"/{u}/experience\"{}>{ex_lbl}</a>", cls("experience")));
+    }
+    if permissions::has_feature(feats, "Portfolio") {
+        out.push_str(&format!("<a href=\"/{u}/portfolios\"{}>{pf_lbl}</a>", cls("portfolios")));
+    }
+    if permissions::has_feature(feats, "Gallery") {
+        out.push_str(&format!("<a href=\"/{u}/gallery\"{}>{ga_lbl}</a>", cls("gallery")));
+    }
+    if permissions::has_feature(feats, "Testimonial") {
+        out.push_str(&format!("<a href=\"/{u}/testimonial\"{}>{te_lbl}</a>", cls("testimonial")));
+    }
+    if permissions::has_feature(feats, "Blog") {
+        out.push_str(&format!("<a href=\"/{u}/blogs\"{}>{b_lbl}</a>", cls("blogs")));
+    }
+    out.push_str(&format!("<a href=\"/{u}/contact\"{}>{c_lbl}</a>", cls("contact")));
+    if show_appt && permissions::has_feature(feats, "Appointment") {
+        out.push_str(&format!("<a href=\"/{u}/appointment\" class=\"cta\">{apt_lbl}</a>"));
+    }
+    out.push_str("</nav>");
+    out
+}
+
+pub(crate) fn render_subpage_doc(
+    title: &str,
+    accent: &str,
+    rtl: bool,
+    canonical: &str,
+    og_image: Option<&str>,
+    meta_desc: Option<&str>,
+    meta_kw: Option<&str>,
+    nav: &str,
+    body_html: &str,
+) -> String {
+    let desc_tag = meta_desc
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|d| format!("<meta name=\"description\" content=\"{}\">\n", esc(d)))
+        .unwrap_or_default();
+    let kw_tag = meta_kw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|k| format!("<meta name=\"keywords\" content=\"{}\">\n", esc(k)))
+        .unwrap_or_default();
+    let og_tag = og_image
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|img| format!("<meta property=\"og:image\" content=\"{}\">\n", esc(img)))
+        .unwrap_or_default();
+    let canon_tag = if canonical.is_empty() {
+        String::new()
+    } else {
+        format!("<link rel=\"canonical\" href=\"{}\">\n", esc(canonical))
+    };
+    let safe_accent = helpers::normalize_hex_color(accent, "#0f766e");
+    format!(
+        r#"<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+{desc_tag}{kw_tag}{og_tag}{canon_tag}{FONT_HEAD}
+<style>:root{{--accent:{safe_accent}}}*{{box-sizing:border-box}}body{{margin:0;font-family:'Vazirmatn','Plus Jakarta Sans',system-ui,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.75}}.wrap{{max-width:960px;margin:0 auto;padding:28px 20px}}.subnav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}}.subnav a{{padding:7px 14px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;text-decoration:none;font-size:13px;font-weight:600}}.subnav a.active,.subnav a.cta{{background:var(--accent);color:#fff;border-color:var(--accent)}}.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px}}.card{{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 4px 14px rgba(15,23,42,.04)}}.card img{{width:100%;height:190px;object-fit:cover;border-radius:10px;margin-bottom:12px}}.btn-link{{display:inline-block;margin-top:8px;padding:7px 14px;border-radius:9px;background:var(--accent);color:#fff;text-decoration:none;font-size:13px;font-weight:600}}.muted{{color:#64748b;font-size:13px}}h1{{margin:0 0 18px}}h2,h3{{margin:0 0 8px;color:var(--accent)}}.article img{{max-width:100%;max-height:420px;object-fit:cover;border-radius:12px;margin-bottom:16px}}</style></head>
+<body><main class="wrap">{nav}{body_html}</main></body></html>"#,
+        lang = if rtl { "fa" } else { "en" },
+        dir = if rtl { "rtl" } else { "ltr" },
+        title = esc(title),
+    )
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct AboutHomeRow {
+    designation: Option<String>,
+    about_title: Option<String>,
+    about_subtitle: Option<String>,
+    about_content: Option<String>,
+    about_image: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct AchievementRow {
+    title: Option<String>,
+    subtitle: Option<String>,
+    count: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct EducationRow {
+    degree_name: Option<String>,
+    short_description: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct TestimonialFullRow {
+    name: Option<String>,
+    occupation: Option<String>,
+    content: Option<String>,
+    image: Option<String>,
+    rate: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, db::FromRow)]
+struct GalleryRow {
+    name: Option<String>,
+    image: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct TenantBlogRow {
     id: i64,
     title: Option<String>,
+    slug: Option<String>,
+    image: Option<String>,
     content: Option<String>,
+    meta_keywords: Option<String>,
+    meta_description: Option<String>,
 }
 
-/// `GET /{username}/blogs` — tenant blog listing (SSR).
-pub async fn blogs(Params(username): Params<String>) -> laravel::Result<Response> {
+/// `GET /{username}/about` — tenant about & achievements subpage (SSR).
+pub async fn about(
+    Params(username): Params<String>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
     let Some(u) = load_tenant(&username).await? else {
         return Err(laravel::abort(404));
     };
     let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    let bs = load_tenant_bs(uid).await;
+    let accent = color_css(bs.as_ref().and_then(|b| b.base_color.as_deref()), "0f766e");
+    let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
+    let show_appt = appt_enabled && tenant_has_slots(uid).await;
+    let default_lang = user_default_lang(uid).await;
+
+    let home_text = if let Some((lid, _)) = default_lang {
+        db::query!(
+            "SELECT CAST(designation AS CHAR) AS designation, CAST(about_title AS CHAR) AS about_title, \
+                    CAST(about_subtitle AS CHAR) AS about_subtitle, CAST(about_content AS CHAR) AS about_content, \
+                    CAST(about_image AS CHAR) AS about_image \
+             FROM user_home_page_texts WHERE user_id = {uid} AND language_id = {lid} ORDER BY id DESC LIMIT 1"
+        )
+        .select_one_as::<AboutHomeRow>()
+        .await
+        .ok()
+        .flatten()
+    } else {
+        db::query!(
+            "SELECT CAST(designation AS CHAR) AS designation, CAST(about_title AS CHAR) AS about_title, \
+                    CAST(about_subtitle AS CHAR) AS about_subtitle, CAST(about_content AS CHAR) AS about_content, \
+                    CAST(about_image AS CHAR) AS about_image \
+             FROM user_home_page_texts WHERE user_id = {uid} ORDER BY id DESC LIMIT 1"
+        )
+        .select_one_as::<AboutHomeRow>()
+        .await
+        .ok()
+        .flatten()
+    };
+
+    let achievements = if permissions::has_feature(&feats, "Achievements") {
+        if let Some((lid, _)) = default_lang {
+            db::query!(
+                "SELECT title, subtitle, count FROM user_achievements WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 20"
+            )
+            .select_as::<AchievementRow>()
+            .await
+            .unwrap_or_default()
+        } else {
+            db::query!(
+                "SELECT title, subtitle, count FROM user_achievements WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 20"
+            )
+            .select_as::<AchievementRow>()
+            .await
+            .unwrap_or_default()
+        }
+    } else {
+        Vec::new()
+    };
+
+    let full_name = helpers::full_name(u.first_name.as_deref(), u.last_name.as_deref());
+    let about_title = home_text
+        .as_ref()
+        .and_then(|h| h.about_title.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(if full_name.is_empty() { username.as_str() } else { full_name.as_str() });
+    let about_content = home_text
+        .as_ref()
+        .and_then(|h| h.about_content.as_deref())
+        .unwrap_or("");
+    let rtl = default_lang.map(|(_, r)| r).unwrap_or(false)
+        || contains_persian(about_title)
+        || contains_persian(about_content);
+
+    let cv_btn = bs
+        .as_ref()
+        .and_then(|b| b.cv.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('\\') && !s.contains('/') && !s.chars().any(|c| c.is_ascii_control()))
+        .and_then(|f| {
+            let rel = format!("assets/front/img/user/cv/{}", f);
+            if public_asset_exists(&rel) {
+                Some(format!(
+                    "<p><a class=\"btn-link\" href=\"/{}\" download>{}</a></p>",
+                    esc(&rel),
+                    if rtl { "دانلود فایل رزومه (PDF)" } else { "Download Resume (PDF)" }
+                ))
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+
+    let mut body = format!(
+        "<h1>{}</h1><div class=\"card\">",
+        esc(if rtl { "درباره من" } else { "About" })
+    );
+    if let Some(sub) = home_text.as_ref().and_then(|h| h.about_subtitle.as_deref()).filter(|s| !s.trim().is_empty()) {
+        body.push_str(&format!("<p class=\"muted\">{}</p>", esc(sub)));
+    }
+    if let Some(desig) = home_text.as_ref().and_then(|h| h.designation.as_deref()).filter(|s| !s.trim().is_empty()) {
+        body.push_str(&format!("<h3>{}</h3>", esc(desig)));
+    }
+    let content_html = format_rich_text_paragraphs(about_content);
+    if !content_html.is_empty() {
+        body.push_str(&content_html);
+    } else {
+        body.push_str(&format!("<p>{}</p>", esc(&full_name)));
+    }
+    body.push_str(&cv_btn);
+    body.push_str("</div>");
+
+    if !achievements.is_empty() {
+        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", if rtl { "دستاوردها" } else { "Achievements" }));
+        for a in achievements {
+            let cnt = a.count.unwrap_or(0);
+            body.push_str(&format!(
+                "<div class=\"card\"><h3>{}</h3><div style=\"font-size:26px;font-weight:800\">{}</div><div class=\"muted\">{}</div></div>",
+                esc(a.title.as_deref().unwrap_or("")),
+                cnt,
+                esc(a.subtitle.as_deref().unwrap_or("")),
+            ));
+        }
+        body.push_str("</div>");
+    }
+
+    let base = site.base_url();
+    let canonical = format!("{}/{}/about", base, username);
+    let og_image = resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user");
+    let nav = render_subnav(&username, "about", rtl, &feats, show_appt);
+    Ok(html_response(render_subpage_doc(
+        &format!("{} — {}", username, if rtl { "درباره من" } else { "About" }),
+        &accent,
+        rtl,
+        &canonical,
+        og_image.as_deref(),
+        None,
+        None,
+        &nav,
+        &body,
+    )))
+}
+
+/// `GET /{username}/experience` — tenant work experiences & education subpage (SSR).
+pub async fn experience(
+    Params(username): Params<String>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "Experience") {
+        return Err(laravel::abort(404));
+    }
+    let bs = load_tenant_bs(uid).await;
+    let accent = color_css(bs.as_ref().and_then(|b| b.base_color.as_deref()), "0f766e");
+    let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
+    let show_appt = appt_enabled && tenant_has_slots(uid).await;
+    let default_lang = user_default_lang(uid).await;
+
+    let (exps, edus) = if let Some((lid, _)) = default_lang {
+        let exps = db::query!(
+            "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
+             FROM job_experiences WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+        )
+        .select_as::<ExpRow>()
+        .await
+        .unwrap_or_default();
+        let edus = db::query!(
+            "SELECT degree_name, CAST(short_description AS CHAR) AS short_description, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date \
+             FROM user_educations WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+        )
+        .select_as::<EducationRow>()
+        .await
+        .unwrap_or_default();
+        (exps, edus)
+    } else {
+        let exps = db::query!(
+            "SELECT company_name, designation, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date, is_continue \
+             FROM job_experiences WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+        )
+        .select_as::<ExpRow>()
+        .await
+        .unwrap_or_default();
+        let edus = db::query!(
+            "SELECT degree_name, CAST(short_description AS CHAR) AS short_description, CAST(start_date AS CHAR) AS start_date, CAST(end_date AS CHAR) AS end_date \
+             FROM user_educations WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+        )
+        .select_as::<EducationRow>()
+        .await
+        .unwrap_or_default();
+        (exps, edus)
+    };
+
+    let rtl = default_lang.map(|(_, r)| r).unwrap_or(false)
+        || exps.iter().any(|e| contains_persian(e.company_name.as_deref().unwrap_or("")) || contains_persian(e.designation.as_deref().unwrap_or("")))
+        || edus.iter().any(|e| contains_persian(e.degree_name.as_deref().unwrap_or("")));
+
+    let mut body = format!("<h1>{}</h1>", if rtl { "سوابق شغلی و تحصیلی" } else { "Experience & Education" });
+    if !exps.is_empty() {
+        body.push_str(&format!("<h2>{}</h2><div class=\"grid\">", if rtl { "تجربیات شغلی" } else { "Work Experience" }));
+        for e in &exps {
+            let end = if e.is_continue == 1 {
+                if rtl { "اکنون".to_string() } else { "Present".to_string() }
+            } else {
+                e.end_date.clone().unwrap_or_default()
+            };
+            body.push_str(&format!(
+                "<div class=\"card\"><h3>{}</h3><div>{}</div><div class=\"muted\">{} — {}</div></div>",
+                esc(e.designation.as_deref().unwrap_or("")),
+                esc(e.company_name.as_deref().unwrap_or("")),
+                esc(e.start_date.as_deref().unwrap_or("")),
+                esc(&end),
+            ));
+        }
+        body.push_str("</div>");
+    }
+    if !edus.is_empty() {
+        body.push_str(&format!("<h2 style=\"margin-top:22px\">{}</h2><div class=\"grid\">", if rtl { "تحصیلات" } else { "Education" }));
+        for ed in &edus {
+            body.push_str(&format!(
+                "<div class=\"card\"><h3>{}</h3><div class=\"muted\">{} — {}</div><p>{}</p></div>",
+                esc(ed.degree_name.as_deref().unwrap_or("")),
+                esc(ed.start_date.as_deref().unwrap_or("")),
+                esc(ed.end_date.as_deref().unwrap_or("")),
+                esc(&strip_html_tags(ed.short_description.as_deref().unwrap_or(""))),
+            ));
+        }
+        body.push_str("</div>");
+    }
+    if exps.is_empty() && edus.is_empty() {
+        body.push_str(&format!(
+            "<div class=\"card\"><p>{}</p></div>",
+            if rtl { "سابقه‌ای ثبت نشده است." } else { "No experience entries yet." }
+        ));
+    }
+
+    let base = site.base_url();
+    let canonical = format!("{}/{}/experience", base, username);
+    let og_image = resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user");
+    let nav = render_subnav(&username, "experience", rtl, &feats, show_appt);
+    Ok(html_response(render_subpage_doc(
+        &format!("{} — {}", username, if rtl { "سوابق" } else { "Experience" }),
+        &accent,
+        rtl,
+        &canonical,
+        og_image.as_deref(),
+        None,
+        None,
+        &nav,
+        &body,
+    )))
+}
+
+/// `GET /{username}/testimonial` — tenant testimonials subpage (SSR).
+pub async fn testimonial(
+    Params(username): Params<String>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "Testimonial") {
+        return Err(laravel::abort(404));
+    }
+    let bs = load_tenant_bs(uid).await;
+    let accent = color_css(bs.as_ref().and_then(|b| b.base_color.as_deref()), "0f766e");
+    let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
+    let show_appt = appt_enabled && tenant_has_slots(uid).await;
+    let default_lang = user_default_lang(uid).await;
+
+    let rows = if let Some((lid, _)) = default_lang {
+        db::query!(
+            "SELECT name, occupation, CAST(content AS CHAR) AS content, image, rate \
+             FROM user_testimonials WHERE user_id = {uid} AND lang_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+        )
+        .select_as::<TestimonialFullRow>()
+        .await
+        .unwrap_or_default()
+    } else {
+        db::query!(
+            "SELECT name, occupation, CAST(content AS CHAR) AS content, image, rate \
+             FROM user_testimonials WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+        )
+        .select_as::<TestimonialFullRow>()
+        .await
+        .unwrap_or_default()
+    };
+
+    let rtl = default_lang.map(|(_, r)| r).unwrap_or(false)
+        || rows.iter().any(|t| contains_persian(t.name.as_deref().unwrap_or("")) || contains_persian(t.content.as_deref().unwrap_or("")));
+
+    let mut cards = String::new();
+    for t in &rows {
+        let stars = t.rate.filter(|&r| r > 0).map(|r| format!("<div style=\"color:#f59e0b;margin-bottom:6px\">{}</div>", "★".repeat(r.clamp(1, 5) as usize))).unwrap_or_default();
+        cards.push_str(&format!(
+            "<div class=\"card\">{}<p>«{}»</p><strong>{}</strong><div class=\"muted\">{}</div></div>",
+            stars,
+            esc(&strip_html_tags(t.content.as_deref().unwrap_or(""))),
+            esc(t.name.as_deref().unwrap_or("")),
+            esc(t.occupation.as_deref().unwrap_or("")),
+        ));
+    }
+    if cards.is_empty() {
+        cards.push_str(&format!(
+            "<div class=\"card\"><p>{}</p></div>",
+            if rtl { "هنوز نظری ثبت نشده است." } else { "No testimonials yet." }
+        ));
+    }
+
+    let base = site.base_url();
+    let canonical = format!("{}/{}/testimonial", base, username);
+    let og_image = resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user");
+    let nav = render_subnav(&username, "testimonial", rtl, &feats, show_appt);
+    let title_lbl = if rtl { "نظرات مراجعین و مشتریان" } else { "Testimonials" };
+    let body = format!("<h1>{}</h1><div class=\"grid\">{}</div>", esc(title_lbl), cards);
+    Ok(html_response(render_subpage_doc(
+        &format!("{} — {}", username, title_lbl),
+        &accent,
+        rtl,
+        &canonical,
+        og_image.as_deref(),
+        None,
+        None,
+        &nav,
+        &body,
+    )))
+}
+
+/// `GET /{username}/gallery` — tenant gallery subpage (SSR).
+pub async fn gallery(
+    Params(username): Params<String>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "Gallery") {
+        return Err(laravel::abort(404));
+    }
+    let bs = load_tenant_bs(uid).await;
+    let accent = color_css(bs.as_ref().and_then(|b| b.base_color.as_deref()), "0f766e");
+    let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
+    let show_appt = appt_enabled && tenant_has_slots(uid).await;
+    let default_lang = user_default_lang(uid).await;
+
+    let rows = if let Some((lid, _)) = default_lang {
+        db::query!(
+            "SELECT name, image FROM galleries WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 100"
+        )
+        .select_as::<GalleryRow>()
+        .await
+        .unwrap_or_default()
+    } else {
+        db::query!(
+            "SELECT name, image FROM galleries WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 100"
+        )
+        .select_as::<GalleryRow>()
+        .await
+        .unwrap_or_default()
+    };
+
+    let rtl = default_lang.map(|(_, r)| r).unwrap_or(false)
+        || rows.iter().any(|g| contains_persian(g.name.as_deref().unwrap_or("")));
+
+    let mut cards = String::new();
+    for g in &rows {
+        let name = g.name.as_deref().unwrap_or("");
+        let img_tag = match g.image.as_deref().map(str::trim).filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('\\')) {
+            Some(img) => {
+                let rel = format!("assets/user/gallery/{}", img);
+                if public_asset_exists(&rel) {
+                    format!("<img src=\"/{}\" alt=\"{}\">", esc(&rel), esc(name))
+                } else {
+                    String::new()
+                }
+            }
+            None => String::new(),
+        };
+        cards.push_str(&format!("<div class=\"card\">{}<h3>{}</h3></div>", img_tag, esc(name)));
+    }
+    if cards.is_empty() {
+        cards.push_str(&format!(
+            "<div class=\"card\"><p>{}</p></div>",
+            if rtl { "گالری تصاویر خالی است." } else { "No gallery items yet." }
+        ));
+    }
+
+    let base = site.base_url();
+    let canonical = format!("{}/{}/gallery", base, username);
+    let og_image = resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user");
+    let nav = render_subnav(&username, "gallery", rtl, &feats, show_appt);
+    let title_lbl = if rtl { "گالری تصاویر" } else { "Gallery" };
+    let body = format!("<h1>{}</h1><div class=\"grid\">{}</div>", esc(title_lbl), cards);
+    Ok(html_response(render_subpage_doc(
+        &format!("{} — {}", username, title_lbl),
+        &accent,
+        rtl,
+        &canonical,
+        og_image.as_deref(),
+        None,
+        None,
+        &nav,
+        &body,
+    )))
+}
+
+/// `GET /{username}/blogs` — tenant blog listing (SSR).
+pub async fn blogs(
+    Params(username): Params<String>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "Blog") {
+        return Err(laravel::abort(404));
+    }
     let bs = load_tenant_bs(uid).await;
     let accent = color_css(bs.as_ref().and_then(|b| b.base_color.as_deref()), "0f766e");
     let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
@@ -1974,13 +2774,17 @@ pub async fn blogs(Params(username): Params<String>) -> laravel::Result<Response
     let default_lang = user_default_lang(uid).await;
     let rows = if let Some((lid, _)) = default_lang {
         db::query!(
-            "SELECT id, title, CAST(content AS CHAR) AS content FROM user_blogs WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+            "SELECT id, title, slug, image, CAST(content AS CHAR) AS content, \
+                    CAST(meta_keywords AS CHAR) AS meta_keywords, CAST(meta_description AS CHAR) AS meta_description \
+             FROM user_blogs WHERE user_id = {uid} AND language_id = {lid} ORDER BY serial_number ASC, id DESC LIMIT 50"
         )
         .select_as::<TenantBlogRow>()
         .await?
     } else {
         db::query!(
-            "SELECT id, title, CAST(content AS CHAR) AS content FROM user_blogs WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 50"
+            "SELECT id, title, slug, image, CAST(content AS CHAR) AS content, \
+                    CAST(meta_keywords AS CHAR) AS meta_keywords, CAST(meta_description AS CHAR) AS meta_description \
+             FROM user_blogs WHERE user_id = {uid} ORDER BY serial_number ASC, id DESC LIMIT 50"
         )
         .select_as::<TenantBlogRow>()
         .await?
@@ -1995,13 +2799,30 @@ pub async fn blogs(Params(username): Params<String>) -> laravel::Result<Response
 
     let mut cards = String::new();
     for b in &rows {
-        let _ = b.id;
-        let clean = strip_html_tags(&b.content.clone().unwrap_or_default());
+        let title = b.title.as_deref().unwrap_or("");
+        let slug = b.slug.as_deref().filter(|s| !s.is_empty()).unwrap_or("post");
+        let clean = strip_html_tags(b.content.as_deref().unwrap_or(""));
         let excerpt: String = clean.chars().take(240).collect();
+        let img_tag = match b.image.as_deref().map(str::trim).filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('\\')) {
+            Some(img) => {
+                let rel = format!("assets/front/img/user/blogs/{}", img);
+                if public_asset_exists(&rel) {
+                    format!("<img src=\"/{}\" alt=\"{}\">", esc(&rel), esc(title))
+                } else {
+                    String::new()
+                }
+            }
+            None => String::new(),
+        };
+        let href = format!("/{}/blog/{}/{}", esc(&username), esc(slug), b.id);
         cards.push_str(&format!(
-            "<article class=\"card\"><h3>{}</h3><p>{}</p></article>",
-            esc(&b.title.clone().unwrap_or_default()),
+            "<article class=\"card\">{}<h3><a href=\"{}\" style=\"color:inherit;text-decoration:none\">{}</a></h3><p>{}</p><a class=\"btn-link\" href=\"{}\">{}</a></article>",
+            img_tag,
+            href,
+            esc(title),
             esc(&excerpt),
+            href,
+            if rtl { "ادامه مطلب" } else { "Read More" },
         ));
     }
     if cards.is_empty() {
@@ -2010,42 +2831,108 @@ pub async fn blogs(Params(username): Params<String>) -> laravel::Result<Response
             if rtl { "هنوز مطلبی منتشر نشده است." } else { "No blog posts published yet." }
         ));
     }
-    let appt_link = if show_appt {
-        format!(
-            "<a href=\"/{}/appointment\" class=\"cta\">{}</a>",
-            esc(&username),
-            if rtl { "رزرو نوبت" } else { "Book Appointment" }
-        )
-    } else {
-        String::new()
+    let base = site.base_url();
+    let canonical = format!("{}/{}/blogs", base, username);
+    let og_image = resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user");
+    let nav = render_subnav(&username, "blogs", rtl, &feats, show_appt);
+    let b_lbl = if rtl { "وبلاگ" } else { "Blogs" };
+    let body = format!("<h1>{}</h1><div class=\"grid\">{}</div>", esc(b_lbl), cards);
+    Ok(html_response(render_subpage_doc(
+        &format!("{} — {}", username, b_lbl),
+        &accent,
+        rtl,
+        &canonical,
+        og_image.as_deref(),
+        None,
+        None,
+        &nav,
+        &body,
+    )))
+}
+
+/// `GET /{username}/blog/{slug}/{id}` — full tenant blog article view (SSR).
+pub async fn blog_detail(
+    Params((username, _slug, id)): Params<(String, String, i64)>,
+    site: Section<Site>,
+) -> laravel::Result<Response> {
+    let Some(u) = load_tenant(&username).await? else {
+        return Err(laravel::abort(404));
     };
-    let (p_lbl, s_lbl, pf_lbl, b_lbl, c_lbl) = if rtl {
-        ("پروفایل", "خدمات", "نمونه‌کارها", "وبلاگ", "تماس")
-    } else {
-        ("Profile", "Services", "Portfolio", "Blogs", "Contact")
+    let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
+    if !permissions::has_feature(&feats, "Blog") {
+        return Err(laravel::abort(404));
+    }
+    let row = db::query!(
+        "SELECT id, title, slug, image, CAST(content AS CHAR) AS content, \
+                CAST(meta_keywords AS CHAR) AS meta_keywords, CAST(meta_description AS CHAR) AS meta_description \
+         FROM user_blogs WHERE id = {id} AND user_id = {uid} LIMIT 1"
+    )
+    .select_one_as::<TenantBlogRow>()
+    .await?;
+    let Some(b) = row else {
+        return Err(laravel::abort(404));
     };
-    let html = format!(
-        r#"<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{uname} — {b_lbl}</title>
-{FONT_HEAD}
-<style>:root{{--accent:{accent}}}*{{box-sizing:border-box}}body{{margin:0;font-family:'Vazirmatn',system-ui,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.7}}.wrap{{max-width:860px;margin:0 auto;padding:28px 20px}}.subnav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}}.subnav a{{padding:7px 14px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;text-decoration:none;font-size:13px;font-weight:600}}.subnav a.active,.subnav a.cta{{background:var(--accent);color:#fff;border-color:var(--accent)}}.card{{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 4px 14px rgba(15,23,42,.04)}}h3{{margin:0 0 8px;color:var(--accent)}}</style></head>
-<body><main class="wrap"><nav class="subnav"><a href="/{uname}">{p_lbl}</a><a href="/{uname}/services">{s_lbl}</a><a href="/{uname}/portfolios">{pf_lbl}</a><a href="/{uname}/blogs" class="active">{b_lbl}</a><a href="/{uname}/contact">{c_lbl}</a>{appt_link}</nav><h1>{b_lbl}</h1>{cards}</main></body></html>"#,
-        lang = if rtl { "fa" } else { "en" },
-        dir = if rtl { "rtl" } else { "ltr" },
-        uname = esc(&username),
+
+    let bs = load_tenant_bs(uid).await;
+    let accent = color_css(bs.as_ref().and_then(|x| x.base_color.as_deref()), "0f766e");
+    let appt_enabled = bs.as_ref().map(|x| x.appointment_enabled != 0).unwrap_or(true);
+    let show_appt = appt_enabled && tenant_has_slots(uid).await;
+    let title = b.title.as_deref().unwrap_or("");
+    let content = b.content.as_deref().unwrap_or("");
+    let rtl = user_default_rtl(uid).await || contains_persian(title) || contains_persian(content);
+
+    let base = site.base_url();
+    let slug = b.slug.as_deref().filter(|s| !s.is_empty()).unwrap_or("post");
+    let canonical = format!("{}/{}/blog/{}/{}", base, username, slug, b.id);
+    let og_image = resolve_absolute_user_image(&base, b.image.as_deref(), "assets/front/img/user/blogs")
+        .or_else(|| resolve_absolute_user_image(&base, u.photo.as_deref(), "assets/front/img/user"));
+
+    let img_tag = match b.image.as_deref().map(str::trim).filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('\\')) {
+        Some(img) => {
+            let rel = format!("assets/front/img/user/blogs/{}", img);
+            if public_asset_exists(&rel) {
+                format!("<img src=\"/{}\" alt=\"{}\">", esc(&rel), esc(title))
+            } else {
+                String::new()
+            }
+        }
+        None => String::new(),
+    };
+    let paragraphs = format_rich_text_paragraphs(content);
+    let body = format!(
+        "<article class=\"card article\"><h1>{}</h1>{}<div>{}</div><p style=\"margin-top:20px\"><a class=\"btn-link\" href=\"/{}/blogs\">{}</a></p></article>",
+        esc(title),
+        img_tag,
+        paragraphs,
+        esc(&username),
+        if rtl { "← بازگشت به وبلاگ" } else { "← Back to Blogs" },
     );
-    Ok(html_response(html))
+    let nav = render_subnav(&username, "blogs", rtl, &feats, show_appt);
+    Ok(html_response(render_subpage_doc(
+        title,
+        &accent,
+        rtl,
+        &canonical,
+        og_image.as_deref(),
+        b.meta_description.as_deref(),
+        b.meta_keywords.as_deref(),
+        &nav,
+        &body,
+    )))
 }
 
 /// `GET /{username}/contact` — tenant contact form (SSR).
 pub async fn contact_form(
     session: Session,
     Params(username): Params<String>,
+    site: Section<Site>,
 ) -> laravel::Result<Response> {
     let Some(u) = load_tenant(&username).await? else {
         return Err(laravel::abort(404));
     };
     let uid = u.id;
+    let feats = permissions::package_permissions(uid).await.unwrap_or_default();
     let bs = load_tenant_bs(uid).await;
     let accent = color_css(bs.as_ref().and_then(|b| b.base_color.as_deref()), "0f766e");
     let appt_enabled = bs.as_ref().map(|b| b.appointment_enabled != 0).unwrap_or(true);
@@ -2067,33 +2954,22 @@ pub async fn contact_form(
         u.last_name.as_deref().unwrap_or("")
     );
     let rtl = user_default_rtl(uid).await || contains_persian(&name);
-    let (p_lbl, s_lbl, pf_lbl, b_lbl, c_lbl) = if rtl {
-        ("پروفایل", "خدمات", "نمونه‌کارها", "وبلاگ", "تماس")
-    } else {
-        ("Profile", "Services", "Portfolio", "Blogs", "Contact")
-    };
     let (title_txt, l_name, l_email, l_subj, l_msg, l_btn) = if rtl {
         ("ارسال پیام به", "نام و نام خانوادگی *", "ایمیل *", "موضوع *", "متن پیام *", "ارسال پیام")
     } else {
         ("Contact", "Your Name *", "Email *", "Subject *", "Message *", "Send Message")
     };
-    let appt_link = if show_appt {
-        format!(
-            "<a href=\"/{}/appointment\" class=\"cta\">{}</a>",
-            esc(&username),
-            if rtl { "رزرو نوبت" } else { "Book Appointment" }
-        )
-    } else {
-        String::new()
-    };
+    let nav = render_subnav(&username, "contact", rtl, &feats, show_appt);
+    let canonical = format!("{}/{}/contact", site.base_url(), username);
 
     let html = format!(
         r#"<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title_txt} {name}</title>
+<link rel="canonical" href="{canonical}">
 {FONT_HEAD}
-<style>:root{{--accent:{accent}}}*{{box-sizing:border-box}}body{{margin:0;font-family:'Vazirmatn',system-ui,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.7}}.wrap{{max-width:660px;margin:28px auto;padding:26px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 8px 24px rgba(15,23,42,.05)}}.subnav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}}.subnav a{{padding:6px 13px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;text-decoration:none;font-size:12.5px;font-weight:600}}.subnav a.active,.subnav a.cta{{background:var(--accent);color:#fff;border-color:var(--accent)}}label{{font-size:13px;font-weight:700}}input,textarea{{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;margin:6px 0 14px;font:inherit}}button{{background:var(--accent);color:#fff;border:0;padding:11px 22px;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}}.ok{{background:#dcfce7;color:#166534;padding:10px 14px;border-radius:10px;margin-bottom:14px}}.err{{background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:10px;margin-bottom:14px}}</style></head>
+<style>:root{{--accent:{accent}}}*{{box-sizing:border-box}}body{{margin:0;font-family:'Vazirmatn',system-ui,sans-serif;background:#f8fafc;color:#0f172a;line-height:1.7}}.wrap{{max-width:760px;margin:28px auto;padding:26px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 8px 24px rgba(15,23,42,.05)}}.subnav{{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}}.subnav a{{padding:6px 13px;border-radius:999px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;text-decoration:none;font-size:12.5px;font-weight:600}}.subnav a.active,.subnav a.cta{{background:var(--accent);color:#fff;border-color:var(--accent)}}label{{font-size:13px;font-weight:700}}input,textarea{{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;margin:6px 0 14px;font:inherit}}button{{background:var(--accent);color:#fff;border:0;padding:11px 22px;border-radius:10px;font:inherit;font-weight:700;cursor:pointer}}.ok{{background:#dcfce7;color:#166534;padding:10px 14px;border-radius:10px;margin-bottom:14px}}.err{{background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:10px;margin-bottom:14px}}</style></head>
 <body><main class="wrap">
-<nav class="subnav"><a href="/{uname}">{p_lbl}</a><a href="/{uname}/services">{s_lbl}</a><a href="/{uname}/portfolios">{pf_lbl}</a><a href="/{uname}/blogs">{b_lbl}</a><a href="/{uname}/contact" class="active">{c_lbl}</a>{appt_link}</nav>
+{nav}
 <h1 style="margin:0 0 14px">{title_txt} {name}</h1>{alert}
 <form method="post" action="/{uname}/contact">
 <input type="hidden" name="_token" value="{csrf}">
@@ -2105,6 +2981,7 @@ pub async fn contact_form(
 </form></main></body></html>"#,
         lang = if rtl { "fa" } else { "en" },
         dir = if rtl { "rtl" } else { "ltr" },
+        canonical = esc(&canonical),
         name = esc(name.trim()),
         uname = esc(&username),
         csrf = esc(&csrf),
@@ -2270,10 +3147,19 @@ pub fn render_sample_theme_html(raw_id: &str) -> String {
             site_title: title,
             loc,
             photo_url: None,
+            og_image: None,
+            cv_download_url: None,
+            cv_label: None,
             theme_id: meta.id,
             accent: meta.accent_default,
             rtl: true,
             show_appointment: false,
+            has_services: true,
+            has_portfolios: true,
+            has_blogs: true,
+            has_experience: true,
+            has_testimonial: true,
+            has_gallery: false,
             clinic_address: clinic_addr,
             appointment_notes: notes,
             skills: &s_pairs,
@@ -2313,10 +3199,19 @@ pub fn render_sample_theme_html(raw_id: &str) -> String {
         site_title: meta.label,
         loc: "Tehran · Remote",
         photo_url: None,
+        og_image: None,
+        cv_download_url: None,
+        cv_label: None,
         theme_id: meta.id,
         accent: meta.accent_default,
         rtl: false,
         show_appointment: false,
+        has_services: true,
+        has_portfolios: true,
+        has_blogs: true,
+        has_experience: true,
+        has_testimonial: true,
+        has_gallery: false,
         clinic_address: None,
         appointment_notes: None,
         skills: &skills,
@@ -2420,6 +3315,8 @@ pub fn render_sample_vcard_html(id: i64) -> String {
             profile_image_url: None,
             cover_image_url: None,
             vcf_href: "#",
+            canonical_url: "https://proresume.ir/preview/vcard",
+            og_image: None,
             appointment_href: None,
             info_items: &info,
             services: &srv,
@@ -2449,6 +3346,8 @@ pub fn render_sample_vcard_html(id: i64) -> String {
         profile_image_url: None,
         cover_image_url: None,
         vcf_href: "#",
+        canonical_url: "https://proresume.ir/preview/vcard",
+        og_image: None,
         appointment_href: None,
         info_items: &info,
         services: &srv,
@@ -2562,6 +3461,7 @@ pub fn render_sample_cv_html(id: i64) -> String {
             contact_title: "اطلاعات تماس",
             image_url: None,
             back_href: None,
+            canonical_url: "",
             contacts: &contacts,
             col1_sections: &sec1,
             col2_sections: &sec2,
@@ -2615,6 +3515,7 @@ pub fn render_sample_cv_html(id: i64) -> String {
         contact_title: "Contact Information",
         image_url: None,
         back_href: None,
+        canonical_url: "",
         contacts: &contacts,
         col1_sections: &col1,
         col2_sections: &col2,
@@ -2727,6 +3628,8 @@ mod tests {
             profile_image_url: Some("nonexistent_avatar_12345.jpg"),
             cover_image_url: Some("nonexistent_cover_12345.jpg"),
             vcf_href: "/Rabiot/vcard/10/vcf",
+            canonical_url: "https://proresume.ir/Rabiot/vcard/10",
+            og_image: None,
             appointment_href: None,
             info_items: &[],
             services: &srv,
@@ -2744,6 +3647,9 @@ mod tests {
         assert!(html.contains("class=\"vc-initials\""));
         assert!(!html.contains("nonexistent_avatar_12345.jpg"));
         assert!(!html.contains("nonexistent_cover_12345.jpg"));
+        // Real ISO 18004 QR SVG instead of fake PRNG
+        assert!(html.contains("<path d=\"M"));
+        assert!(!html.contains("1664525"));
 
         // External avatar URL renders img with onerror fallback
         let ext_html = render_vcard_html(&VcardRenderInput {
@@ -2760,8 +3666,10 @@ mod tests {
             introduction: "",
             about: "",
             profile_image_url: Some("https://example.com/avatar.png"),
-            cover_image_url: None,
+            cover_image_url: Some("evil.jpg');background:url(javascript:alert(1)"),
             vcf_href: "#",
+            canonical_url: "https://proresume.ir/jane/vcard/1",
+            og_image: Some("https://example.com/avatar.png"),
             appointment_href: None,
             info_items: &[],
             services: &[],
@@ -2770,20 +3678,36 @@ mod tests {
         });
         assert!(ext_html.contains("src=\"https://example.com/avatar.png\""));
         assert!(ext_html.contains("onerror="));
+        assert!(!ext_html.contains("javascript:alert(1)"));
+        assert!(ext_html.contains("<link rel=\"canonical\" href=\"https://proresume.ir/jane/vcard/1\">"));
+        assert!(ext_html.contains("<meta property=\"og:image\" content=\"https://example.com/avatar.png\">"));
     }
 
     #[test]
     fn profile_and_cv_fall_back_when_local_avatar_missing() {
+        let socials = vec![
+            ("fab fa-github".to_string(), "https://github.com/sara".to_string()),
+            ("Link".to_string(), "javascript:alert(1)".to_string()),
+        ];
         let p_html = render_profile_html(&ProfileRenderData {
             username: "tester",
             full_name: "Sara Lee",
             site_title: "Sara Lee",
             loc: "Tehran",
             photo_url: Some("missing_photo_98765.jpg"),
+            og_image: Some("https://proresume.ir/assets/front/img/user/avatar.png"),
+            cv_download_url: Some("/assets/front/img/user/cv/sample.pdf"),
+            cv_label: Some("Download CV (PDF)"),
             theme_id: "light",
             accent: "#007bff",
             rtl: false,
             show_appointment: true,
+            has_services: true,
+            has_portfolios: true,
+            has_blogs: true,
+            has_experience: true,
+            has_testimonial: true,
+            has_gallery: true,
             clinic_address: None,
             appointment_notes: None,
             skills: &[],
@@ -2791,7 +3715,7 @@ mod tests {
             portfolios: &[],
             exps: &[],
             testimonials: &[],
-            socials: &[],
+            socials: &socials,
             faqs: &[],
             meta_desc: "",
             meta_kw: "",
@@ -2801,6 +3725,10 @@ mod tests {
         });
         assert!(p_html.contains("class=\"avatar-fallback\""));
         assert!(!p_html.contains("missing_photo_98765.jpg"));
+        assert!(!p_html.contains("javascript:alert(1)"));
+        assert!(p_html.contains("https://github.com/sara"));
+        assert!(p_html.contains("/assets/front/img/user/cv/sample.pdf"));
+        assert!(p_html.contains("<meta property=\"og:image\" content=\"https://proresume.ir/assets/front/img/user/avatar.png\">"));
 
         let c_html = render_cv_html(&CvRenderInput {
             template: 1,
@@ -2812,11 +3740,20 @@ mod tests {
             contact_title: "Contact",
             image_url: Some("missing_cv_98765.jpg"),
             back_href: None,
+            canonical_url: "https://proresume.ir/tester/cv/1",
             contacts: &[],
             col1_sections: &[],
             col2_sections: &[],
         });
         assert!(c_html.contains("class=\"cv-initials\""));
         assert!(!c_html.contains("missing_cv_98765.jpg"));
+        assert!(c_html.contains("<path d=\"M"));
+    }
+
+    #[test]
+    fn format_rich_text_paragraphs_neutralizes_scripts_and_keeps_breaks() {
+        let html = format_rich_text_paragraphs("<p>First <b>paragraph</b></p><script>alert(1)</script><p>Second &amp; line</p>");
+        assert_eq!(html, "<p>First paragraph</p><p>alert(1) Second &amp; line</p>");
+        assert!(!html.contains("<script"));
     }
 }

@@ -18,8 +18,10 @@ use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::config::site::Site;
-use crate::http::handlers::microsite::is_reserved_slug;
-use crate::support::ssr::{esc, panel_brand, render_panel, user_nav, PanelPage};
+use crate::http::handlers::user_panel::render_user_panel;
+use crate::support::helpers::is_reserved_slug;
+use crate::support::permissions;
+use crate::support::ssr::{esc, panel_brand, user_nav, PanelPage};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct SessionUserRow {
@@ -193,18 +195,21 @@ pub async fn index(session: Session, site: Section<Site>) -> laravel::Result<Res
         user.first_name.as_deref().unwrap_or(""),
         user.last_name.as_deref().unwrap_or("")
     );
-    Ok(render_panel(&PanelPage {
-        title: if rtl { "سئو، GEO و پرسش‌های هوش مصنوعی" } else { "SEO / GEO / AEO" },
-        brand: &brand,
-        user_name: if display_name.trim().is_empty() { &uname } else { display_name.trim() },
-        base_color: &accent,
-        rtl,
-        csrf: &csrf,
-        flash_success: flash_ok.as_deref(),
-        flash_error: flash_err.as_deref(),
-        nav: &nav,
-        body: &body,
-    }))
+    Ok(render_user_panel(
+        &session,
+        &PanelPage {
+            title: if rtl { "سئو، GEO و پرسش‌های هوش مصنوعی" } else { "SEO / GEO / AEO" },
+            brand: &brand,
+            user_name: if display_name.trim().is_empty() { &uname } else { display_name.trim() },
+            base_color: &accent,
+            rtl,
+            csrf: &csrf,
+            flash_success: flash_ok.as_deref(),
+            flash_error: flash_err.as_deref(),
+            nav: &nav,
+            body: &body,
+        },
+    ))
 }
 
 pub async fn update(
@@ -285,6 +290,9 @@ pub async fn microsite_llms_txt(
         return Err(laravel::abort(404));
     }
     let uid = u.id;
+    if permissions::active_membership_id(uid).await.is_none() {
+        return Err(laravel::abort(404));
+    }
     let base = site.base_url();
     let full_name = format!(
         "{} {}",

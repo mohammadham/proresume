@@ -19,6 +19,7 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "time"] }
 tokio-rustls = "0.26"
 webpki-roots = "1"
 tracing = "0.1"
+qrcode = { version = "0.14", default-features = false }
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]

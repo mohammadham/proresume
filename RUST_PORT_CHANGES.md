@@ -462,6 +462,14 @@
 - **تایید:** `cargo test --lib`: **80/80 passed** (`0.01s`) · `frontend/ npm run build`: موفق و همگام در هر سه مسیر · `cargo build --release`: موفق بدون warning (`1m 00s`).
 - **نکته باقی‌مانده:** MariaDB (`127.0.0.1:3306`) پس از ریستارت محیط خاموش است؛ موارد بلندمدت‌تر (پورت درگاه‌های بین‌المللی باقی‌مانده، PDF فارسی با فونت embedded، صف ایمیل پایدار، روتینگ ساب‌دامین/دامنه اختصاصی و فرم‌های Edit باقی‌مانده در `AUDIT_AND_UPGRADE_BACKLOG.md`) برای فازهای بعدی لیست شده‌اند.
 
+## ۴۵. تکمیل Parts 4–8: RBAC ادمین، آپلود فایل/PDF، سهمیه کاربر، QR واقعی، `.ics`، ایمیل و مودال پیش‌نمایش
+- **Part 4 (پنل ادمین و RBAC):** اتصال `rbac::require_admin_perm` و همه ۲۲ مجوز PHP به هندلرهای ادمین (`admin_panel.rs`، `admin_crud.rs`، `admin_crud_more.rs`، `admin_cms.rs`، `admin_roles.rs`، `domains.rs`، `extras.rs`، `ops.rs`، `gateway_plugins.rs`)، ادغام امن تنظیمات درگاه با حفظ اسرار خالی و ماسک کردن پیش‌نمایش، و گارد حذف سوپرادمین/خود ادمین.
+- **Part 5 (پنل کاربر، سهمیه و سیستم کامل آپلود فایل):** ارزیابی دقیق سهمیه/نامحدود (`permissions.rs`)، ارتقای `upload_policy` برای تصاویر و PDF رزومه با اعتبارسنجی magic-bytes (`helpers::inspect_image_magic_bytes` و `helpers::inspect_pdf_magic_bytes`)، نام فایل امن `VARCHAR(50)`، ویرایش کامل CRUDها، `/user/cv-upload` و پیش‌شرط‌های `/user/package-extend`.
+- **Part 6 (میکروسایت‌ها، QR واقعی و SEO):** تولید QR اسکن‌پذیر واقعی ISO 18004 (`render_qr_svg`)، پاک‌سازی rich-text و `safe_css_asset_url`، و افزودن `<lastmod>` به `sitemap.xml` (`seo.rs`).
+- **Part 7 (نوبت‌دهی و ایمیل):** خروجی `.ics` استاندارد RFC 5545 با تبدیل ساعت تهران به UTC و محافظت CRLF (`appointments_front.rs`)، تشخیص هم‌پوشانی بازه‌های زمانی (`ranges_overlap`)، فرار HTML در `mail.rs::apply_vars` با حفظ لینک تأیید، و ضد CRLF روی هدرهای SMTP.
+- **Part 8 (فرانت‌اند و مستندات):** مودال `<dialog>` پیش‌نمایش قالب با سوییچ `Desktop / Mobile` در `frontend/src/pages/Galleries.jsx`، همگام‌سازی کامل `frontend/dist`، `rust/public/react` و `rust/frontend/dist`، و به‌روزرسانی عدد واقعی تست‌ها (**105/105 passed**) در `docs/rust-port/PARITY.md`.
+- **رفع کامپایل و تست:** اصلاح ۳ تایپوی رشته خام (`r##"..."##`) و escape آکولاد در `user_crud.rs`، `user_crud_more.rs`، `user_integrations.rs` و `format_rich_text_paragraphs` در `microsite.rs`. نتیجه: **`105 passed; 0 failed; 0 warnings`**.
+
 ## ۴۴. سخت‌سازی امنیتی هسته، احراز هویت، دارایی‌ها، API v1 و کران‌جاب‌ها (Part 1)
 - **هدرهای امنیتی سراسری، CORS و پیکربندی محیط (`rust/src/app.rs`, `rust/src/config/cors.rs`, `rust/.env.example`):**
   - افزودن میان‌افزار سراسری `ExtraSecurityHeaders` برای درج `Referrer-Policy: strict-origin-when-cross-origin`، `Permissions-Policy: camera=(), microphone=(), geolocation=()`، `Content-Security-Policy-Report-Only` و `Strict-Transport-Security` (در حالت `https://`).

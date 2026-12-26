@@ -3,11 +3,13 @@
 //! - `GET /{username}/appointment/slots` (`booking_slots`)
 //! - `POST /{username}/appointment/book` (`booking_submit`)
 //! - `GET /{username}/appointment/receipt/{code}` (`booking_receipt`)
-//! - `GET /{username}/appointment/track` (`booking_track`)
+//! - `GET /{username}/appointment/ics/{code}` (`appointment_ics`)
+//! - `GET|POST /{username}/appointment/track` (`booking_track`)
 //! - `POST /{username}/appointment/cancel` (`booking_cancel`)
 
 use std::collections::{HashMap, HashSet};
 
+use laravel::axum::http::header;
 use laravel::db;
 use laravel::http::{IntoResponse, Json, Redirect, Request, Response};
 use laravel::prelude::*;
@@ -15,13 +17,13 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::http::handlers::microsite::is_reserved_slug;
-use crate::support::helpers;
 use crate::support::jalali::{
     contains_persian, english_weekday_from_iso, format_jalali_iso, format_jalali_long_fa,
     gregorian_month_days, gregorian_to_jalali, jalali_month_name, normalize_digits,
     normalize_iran_mobile, parse_iso_date, persian_weekday, to_persian_digits,
 };
 use crate::support::ssr::esc;
+use crate::support::{helpers, mail, permissions};
 
 #[derive(Debug, Clone, Serialize, db::FromRow)]
 struct ProviderUserRow {
@@ -249,15 +251,139 @@ pub fn mask_email(raw: &str) -> String {
 }
 
 fn color_css(raw: Option<&str>) -> String {
-    let c = raw
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("0f766e");
-    if c.starts_with('#') {
-        esc(c)
-    } else {
-        format!("#{}", esc(c))
+    helpers::normalize_hex_color(raw.unwrap_or(""), "#0f766e")
+}
+
+/// Escape RFC 5545 TEXT values and neutralize CR/LF property injection.
+pub fn ics_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_cr = false;
+    for ch in raw.chars() {
+        match ch {
+            '\r' => {
+                out.push_str("\\n");
+                prev_cr = true;
+            }
+            '\n' => {
+                if !prev_cr {
+                    out.push_str("\\n");
+                }
+                prev_cr = false;
+            }
+            '\\' => {
+                out.push_str("\\\\");
+                prev_cr = false;
+            }
+            ';' => {
+                out.push_str("\\;");
+                prev_cr = false;
+            }
+            ',' => {
+                out.push_str("\\,");
+                prev_cr = false;
+            }
+            c if c.is_ascii_control() => {
+                prev_cr = false;
+            }
+            c => {
+                out.push(c);
+                prev_cr = false;
+            }
+        }
     }
+    out
+}
+
+pub fn safe_ics_filename(code: &str) -> String {
+    let clean: String = code
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect();
+    if clean.is_empty() {
+        "appointment".to_string()
+    } else {
+        clean
+    }
+}
+
+fn prev_day_iso(iso_date: &str) -> Option<String> {
+    let (mut y, mut m, mut d) = parse_iso_date(iso_date)?;
+    if d > 1 {
+        d -= 1;
+    } else if m > 1 {
+        m -= 1;
+        d = gregorian_month_days(y, m);
+    } else {
+        y -= 1;
+        m = 12;
+        d = 31;
+    }
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+fn format_utc_ics_stamp(iso_date: &str, total_mins: i64) -> Option<String> {
+    let mut date = iso_date.to_string();
+    let mut mins = total_mins;
+    while mins < 0 {
+        date = prev_day_iso(&date)?;
+        mins += 1440;
+    }
+    while mins >= 1440 {
+        date = add_days_iso(&date, 1)?;
+        mins -= 1440;
+    }
+    let (y, m, d) = parse_iso_date(&date)?;
+    let hh = mins / 60;
+    let mm = mins % 60;
+    Some(format!("{y:04}{m:02}{d:02}T{hh:02}{mm:02}00Z"))
+}
+
+/// Convert a Tehran (`+03:30`) date & time slot (`"09:00 - 09:30"`) + duration to UTC RFC 5545 `(DTSTART, DTEND)`.
+pub fn tehran_slot_to_utc_ics(iso_date: &str, time_str: &str, duration_mins: i64) -> Option<(String, String)> {
+    let start_part = time_str.split('-').next().unwrap_or(time_str).trim();
+    let start_local_mins = parse_time_to_minutes(start_part)? as i64;
+    let dur = duration_mins.clamp(5, 480);
+    let start_utc_mins = start_local_mins - 210;
+    let end_utc_mins = start_utc_mins + dur;
+    let dt_start = format_utc_ics_stamp(iso_date, start_utc_mins)?;
+    let dt_end = format_utc_ics_stamp(iso_date, end_utc_mins)?;
+    Some((dt_start, dt_end))
+}
+
+pub fn build_ics_payload(
+    tracking_code: &str,
+    iso_date: &str,
+    time_str: &str,
+    duration_mins: i64,
+    summary: &str,
+    description: &str,
+    location: &str,
+    cancelled: bool,
+) -> Option<String> {
+    let (dtstart, dtend) = tehran_slot_to_utc_ics(iso_date, time_str, duration_mins)?;
+    let uid = format!("{}@proresume", safe_ics_filename(tracking_code));
+    let status = if cancelled { "CANCELLED" } else { "CONFIRMED" };
+    let lines = [
+        "BEGIN:VCALENDAR".to_string(),
+        "VERSION:2.0".to_string(),
+        "PRODID:-//ProResume//Appointment//EN".to_string(),
+        "CALSCALE:GREGORIAN".to_string(),
+        "METHOD:PUBLISH".to_string(),
+        "BEGIN:VEVENT".to_string(),
+        format!("UID:{uid}"),
+        format!("DTSTAMP:{dtstart}"),
+        format!("DTSTART:{dtstart}"),
+        format!("DTEND:{dtend}"),
+        format!("SUMMARY:{}", ics_escape(summary)),
+        format!("DESCRIPTION:{}", ics_escape(description)),
+        format!("LOCATION:{}", ics_escape(location)),
+        format!("STATUS:{status}"),
+        "END:VEVENT".to_string(),
+        "END:VCALENDAR".to_string(),
+    ];
+    Some(format!("{}\r\n", lines.join("\r\n")))
 }
 
 fn format_price(amount: f64, symbol: &str, pos: &str, rtl: bool) -> String {
@@ -312,17 +438,17 @@ async fn load_provider(username: &str) -> laravel::Result<Option<(ProviderUserRo
     }
     let user = db::query!(
         "SELECT id, first_name, last_name, username, email, phone, city, address, photo, specialty, service_type, status, online_status \
-         FROM users WHERE username = {username} AND status = 1 LIMIT 1"
+         FROM users WHERE username = {username} AND status = 1 AND online_status = 1 LIMIT 1"
     )
     .select_one_as::<ProviderUserRow>()
     .await?;
     let Some(u) = user else {
         return Ok(None);
     };
-    if u.online_status == 0 {
+    let uid = u.id;
+    if permissions::require_user_feature(uid, "Appointment").await.is_err() {
         return Ok(None);
     }
-    let uid = u.id;
     let bs = db::query!(
         "SELECT id, base_color, website_title, base_currency_symbol, base_currency_symbol_position, \
                 appointment_category, CAST(appointment_price AS DOUBLE) AS appointment_price, \
@@ -1249,13 +1375,14 @@ pub async fn booking_submit(
     }
 
     let currency = bs.base_currency_symbol.clone().unwrap_or_else(|| "$".to_string());
-    let email_opt: Option<String> = if email.is_empty() { None } else { Some(email) };
+    let email_opt: Option<String> = if email.is_empty() { None } else { Some(email.clone()) };
     let notes_opt: Option<String> = if notes.is_empty() { None } else { Some(notes) };
     let total_amount_str = format!("{price:.2}");
     let due_decimal = price.clamp(0.0, 999_999.99);
+    let srv_name_for_mail = service_name.clone();
 
     enum TxOutcome {
-        Booked(String),
+        Booked(String, String),
         Unavailable(&'static str),
         Duplicate,
     }
@@ -1385,13 +1512,42 @@ pub async fn booking_submit(
         .insert()
         .await?;
 
-        Ok(TxOutcome::Booked(tracking_code))
+        Ok(TxOutcome::Booked(tracking_code, slot_label))
     })
     .await?;
 
     match outcome {
-        TxOutcome::Booked(code) => {
+        TxOutcome::Booked(code, slot_label) => {
             push_receipt_proof(&session, &code);
+            if let Some(ref to_email) = email_opt {
+                let provider_label = bs
+                    .website_title
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| {
+                        helpers::full_name(u.first_name.as_deref(), u.last_name.as_deref())
+                    });
+                let srv_label = srv_name_for_mail.as_deref().unwrap_or("Appointment");
+                let subj = format!("Appointment Confirmed — {} ({})", provider_label, code);
+                let body_html = format!(
+                    "<p>Hello {},</p>\
+                     <p>Your appointment with <strong>{}</strong> is confirmed.</p>\
+                     <ul>\
+                       <li><strong>Tracking Code:</strong> {}</li>\
+                       <li><strong>Service:</strong> {}</li>\
+                       <li><strong>Date:</strong> {}</li>\
+                       <li><strong>Time:</strong> {}</li>\
+                     </ul>",
+                    esc(&name),
+                    esc(&provider_label),
+                    esc(&code),
+                    esc(srv_label),
+                    esc(&date),
+                    esc(&slot_label),
+                );
+                let _ = mail::enqueue_email(None, to_email, Some(&name), None, &subj, &body_html, None).await;
+            }
             if wants_json {
                 Ok(Json(json!({
                     "ok": true,
@@ -1568,6 +1724,7 @@ pub async fn booking_receipt(
       <div class="kv-item"><div class="kv-k">{addr_lbl}</div><div class="kv-v">{clinic_addr}</div></div>
     </div>
     <div class="no-print" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">
+      <a class="btn" href="/{uname_esc}/appointment/ics/{code}">{ics_lbl}</a>
       <a class="btn btn-outline" href="/{uname_esc}/appointment/track?code={code}">{track_lbl}</a>
       <a class="btn btn-outline" href="/{uname_esc}">{profile_lbl}</a>
     </div>
@@ -1607,6 +1764,7 @@ pub async fn booking_receipt(
         shown_email = esc(&shown_email),
         addr_lbl = if rtl { "نشانی" } else { "Address" },
         clinic_addr = esc(clinic_addr),
+        ics_lbl = if rtl { "افزودن به تقویم (.ics)" } else { "Add to Calendar (.ics)" },
         track_lbl = if rtl { "پیگیری یا لغو نوبت" } else { "Track or Cancel" },
         profile_lbl = if rtl { "بازگشت به پروفایل" } else { "Back to Profile" },
         verify_box = verify_box,
@@ -1620,11 +1778,88 @@ pub async fn booking_receipt(
     ))
 }
 
-/// `GET /{username}/appointment/track` — Self-service booking lookup by `code` + `phone`.
+/// `GET /{username}/appointment/ics/{tracking_code}` — RFC 5545 `.ics` calendar export.
+pub async fn appointment_ics(
+    Params((username, tracking_code)): Params<(String, String)>,
+) -> laravel::Result<Response> {
+    let Some((u, bs)) = load_provider(&username).await? else {
+        return Err(laravel::abort(404));
+    };
+    let uid = u.id;
+    let clean_code = tracking_code.trim().to_uppercase();
+    if clean_code.is_empty() {
+        return Err(laravel::abort(404));
+    }
+    let row = db::query!(
+        "SELECT id, user_id, serial_number, tracking_code, name, phone, email, CAST(date AS CHAR) AS date, time, \
+                service_name, COALESCE(duration_minutes, 30) AS duration_minutes, \
+                CAST(total_amount AS CHAR) AS total_amount, CAST(due_amount AS CHAR) AS due_amount, \
+                currency, CAST(notes AS CHAR) AS notes, cancel_reason, status, payment_status, \
+                DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS created_at \
+         FROM appointment_bookings WHERE user_id = {uid} AND tracking_code = {clean_code} LIMIT 1"
+    )
+    .select_one_as::<ReceiptRow>()
+    .await?;
+    let Some(b) = row else {
+        return Err(laravel::abort(404));
+    };
+
+    let provider_name = bs
+        .website_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| helpers::full_name(u.first_name.as_deref(), u.last_name.as_deref()));
+    let srv = b.service_name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or("Appointment");
+    let summary = format!("{} — {}", srv, provider_name);
+    let description = format!(
+        "Tracking Code: {} | Serial: #{}",
+        clean_code,
+        b.serial_number.as_deref().unwrap_or("00001")
+    );
+    let location = bs
+        .clinic_address
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| u.address.as_deref())
+        .or_else(|| u.city.as_deref())
+        .unwrap_or("");
+    let iso_date = b.date.as_deref().unwrap_or("");
+    let time_str = b.time.as_deref().unwrap_or("");
+    let Some(ics) = build_ics_payload(
+        &clean_code,
+        iso_date,
+        time_str,
+        b.duration_minutes,
+        &summary,
+        &description,
+        location,
+        b.status == Some(4),
+    ) else {
+        return Err(laravel::abort(404));
+    };
+
+    let fname = safe_ics_filename(&clean_code);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/calendar; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"appointment-{fname}.ics\""),
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        ics,
+    )
+        .into_response())
+}
+
+/// `GET|POST /{username}/appointment/track` — Self-service booking lookup by `code` + `phone`.
 pub async fn booking_track(
     session: Session,
     Params(username): Params<String>,
     Query(query): Query<TrackQuery>,
+    request: Request,
 ) -> laravel::Result<Response> {
     let Some((u, bs)) = load_provider(&username).await? else {
         return Err(laravel::abort(404));
@@ -1634,8 +1869,25 @@ pub async fn booking_track(
     let accent = color_css(bs.base_color.as_deref());
     let csrf = session.token();
 
-    let code_q = query.code.as_deref().unwrap_or("").trim().to_uppercase();
-    let phone_q = query.phone.as_deref().unwrap_or("").trim().to_string();
+    let form_body = if request.method().as_str().eq_ignore_ascii_case("POST") {
+        request.parse::<HashMap<String, String>>().unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let code_q = form_body
+        .get("code")
+        .map(|s| s.as_str())
+        .or(query.code.as_deref())
+        .unwrap_or("")
+        .trim()
+        .to_uppercase();
+    let phone_q = form_body
+        .get("phone")
+        .map(|s| s.as_str())
+        .or(query.phone.as_deref())
+        .unwrap_or("")
+        .trim()
+        .to_string();
 
     let flash_ok = session.get::<String>("success").unwrap_or_default();
     let flash_err = session.get::<String>("error").unwrap_or_default();
@@ -1742,6 +1994,7 @@ pub async fn booking_track(
                      <div class=\"kv-item\"><div class=\"kv-k\">{date_k}</div><div class=\"kv-v\">{jalali} ({iso})</div></div>\
                      <div class=\"kv-item\"><div class=\"kv-k\">{slot_k}</div><div class=\"kv-v\" dir=\"ltr\">{slot}</div></div>\
                    </div>\
+                   <div style=\"margin-top:12px\"><a class=\"btn btn-outline\" href=\"/{uname}/appointment/ics/{code_url}\">{ics_lbl}</a></div>\
                    {cancel_form}\
                  </section>",
                 if rtl { "نوبت شماره" } else { "Booking" },
@@ -1758,6 +2011,9 @@ pub async fn booking_track(
                 iso = esc(iso_date),
                 slot_k = if rtl { "ساعت" } else { "Slot" },
                 slot = esc(b.time.as_deref().unwrap_or("—")),
+                uname = esc(&username),
+                code_url = esc(&code_q),
+                ics_lbl = if rtl { "افزودن به تقویم (.ics)" } else { "Download Calendar (.ics)" },
                 cancel_form = cancel_form,
             ));
         } else {
@@ -1905,5 +2161,40 @@ mod tests {
     fn masks_preserve_privacy() {
         assert_eq!(mask_phone("09123456789"), "0912***6789");
         assert_eq!(mask_email("sara@example.com"), "s***@example.com");
+    }
+
+    #[test]
+    fn ics_escape_and_filename_prevent_crlf_injection() {
+        let escaped = ics_escape("Visit; Clinic, Room 1\\A\r\nATTENDEE:evil@x.com\nLine3");
+        assert!(!escaped.contains('\r'));
+        assert!(!escaped.contains('\n'));
+        assert_eq!(escaped, "Visit\\; Clinic\\, Room 1\\\\A\\nATTENDEE:evil@x.com\\nLine3");
+
+        assert_eq!(safe_ics_filename("PR-ABC123\r\nX:bad"), "PR-ABC123Xbad");
+        assert_eq!(safe_ics_filename(";;;"), "appointment");
+    }
+
+    #[test]
+    fn build_ics_payload_converts_tehran_to_utc_and_emits_rfc5545() {
+        // 01:00 Tehran (+03:30) -> previous day 21:30 UTC; 45 min duration -> 22:15 UTC
+        let ics = build_ics_payload(
+            "PR-XYZ999",
+            "2026-03-01",
+            "01:00 - 01:45",
+            45,
+            "Consultation; Dr. Ali\r\nEvil",
+            "Notes, line 1\nline 2",
+            "Tehran, Clinic 2",
+            false,
+        )
+        .unwrap();
+        assert!(ics.starts_with("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
+        assert!(ics.contains("DTSTART:20260228T213000Z\r\n"));
+        assert!(ics.contains("DTEND:20260228T221500Z\r\n"));
+        assert!(ics.contains("SUMMARY:Consultation\\; Dr. Ali\\nEvil\r\n"));
+        assert!(ics.contains("DESCRIPTION:Notes\\, line 1\\nline 2\r\n"));
+        assert!(ics.contains("LOCATION:Tehran\\, Clinic 2\r\n"));
+        assert!(ics.contains("STATUS:CONFIRMED\r\n"));
+        assert!(ics.ends_with("END:VCALENDAR\r\n"));
     }
 }
